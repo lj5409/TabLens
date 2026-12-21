@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Node
+node_modules/
+npm-debug.log*
+
+# Guitar Pro 8 template bootstrapped locally from the user's own install
+# (contains Guitar Pro score-view / stylesheet binaries - not redistributable)
+src/gp_builder/template/
+src/gp_builder/template_default_backup/
+
+# Local configuration (machine specific: paths, tabber credit, model)
+tablens.config.json
+.tablens/
+
+# Work products: scans, crops, renders, compiled scores
+workspace/
+output/
+work/
+*.gp
+*.gpif
+*.pdf
+!docs/*.pdf
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

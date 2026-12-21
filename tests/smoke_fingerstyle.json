@@ -1,0 +1,535 @@
+{
+  "meta": {
+    "title": "Fingerstyle Smoke Test",
+    "subtitle": "GP8 Compiler Verification Suite",
+    "artist": "TabLens (synthetic test fixture)",
+    "album": "Verification",
+    "words_and_music": "Test Arrangement",
+    "copyright": "2026",
+    "tabber": "gp_builder",
+    "instructions": "Tuning: DADGAD, Capo 2"
+  },
+  "track": {
+    "name": "Acoustic Guitar (Steel)",
+    "short_name": "s.guit.",
+    "tuning": ["D2", "A2", "D3", "G3", "A3", "D4"],
+    "tuning_label": "DADGAD",
+    "show_tuning_label": true,
+    "capo": 2,
+    "fret_count": 24
+  },
+  "layout": {
+    "bars_per_line": 4
+  },
+  "time_signature": "4/4",
+  "key": {
+    "accidentals": 4,
+    "mode": "Major"
+  },
+  "tempo": {
+    "bpm": 96,
+    "unit": "quarter"
+  },
+  "default_dynamic": "MP",
+  "bars": [
+    {
+      "number": 1,
+      "section": { "letter": "Intro", "text": "Warm Fingerstyle" },
+      "voices": {
+        "0": [
+          {
+            "duration": "quarter",
+            "dots": 1,
+            "arpeggio": "up",
+            "chord": "Dsus4",
+            "text": "Let ring",
+            "let_ring": true,
+            "notes": [
+              { "string": 1, "fret": 0, "right_finger": "a" },
+              { "string": 2, "fret": 0, "right_finger": "m" },
+              { "string": 3, "fret": 2, "left_finger": "2", "right_finger": "i" }
+            ]
+          },
+          {
+            "duration": "8th",
+            "notes": [
+              { "string": 1, "fret": 2, "hopo": "hammer", "left_finger": "1" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 4, "vibrato": "slight", "left_finger": "3" }
+            ]
+          },
+          {
+            "duration": "8th",
+            "notes": [
+              { "string": 1, "fret": 2, "hopo": "pull" }
+            ]
+          },
+          {
+            "duration": "8th",
+            "notes": [
+              { "string": 1, "fret": 0 }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "half",
+            "let_ring": true,
+            "notes": [
+              { "string": 6, "fret": 0, "right_finger": "p" }
+            ]
+          },
+          {
+            "duration": "half",
+            "let_ring": true,
+            "notes": [
+              { "string": 5, "fret": 0, "right_finger": "p" }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 2,
+      "voices": {
+        "0": [
+          {
+            "duration": "16th",
+            "grace": "before-beat",
+            "notes": [
+              { "string": 2, "fret": 2, "hopo": "hammer" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "chord": "G6",
+            "notes": [
+              { "string": 2, "fret": 4 }
+            ]
+          },
+          {
+            "duration": "8th",
+            "notes": [
+              { "string": 1, "fret": 0, "tie_start": true }
+            ]
+          },
+          {
+            "duration": "8th",
+            "notes": [
+              { "string": 1, "fret": 0, "tie_end": true }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "text": "Slap",
+            "notes": [
+              { "string": 3, "fret": 0, "dead": true }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 5, "tie_start": true }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 6, "fret": 5, "left_finger": "T" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 4, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 6, "fret": 5, "dead": true }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 3,
+      "voices": {
+        "0": [
+          {
+            "duration": "quarter",
+            "chord": "A7sus4",
+            "notes": [
+              { "string": 1, "fret": 5, "tie_end": true }
+            ]
+          },
+          {
+            "duration": "8th",
+            "tuplet": "triplet",
+            "notes": [
+              { "string": 1, "fret": 4, "slide": "legato" }
+            ]
+          },
+          {
+            "duration": "8th",
+            "tuplet": "triplet",
+            "notes": [
+              { "string": 1, "fret": 7 }
+            ]
+          },
+          {
+            "duration": "8th",
+            "tuplet": "triplet",
+            "notes": [
+              { "string": 1, "fret": 5, "hopo": "pull" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 4, "slide": "shift" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 2, "accent": true, "left_finger": "1" }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 5, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 4, "fret": 2 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 4,
+      "double_bar": true,
+      "voices": {
+        "0": [
+          {
+            "duration": "quarter",
+            "text": "N.H.",
+            "let_ring": true,
+            "notes": [
+              { "string": 1, "fret": 12, "harmonic": { "type": "natural", "fret": 12 } }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "let_ring": true,
+            "notes": [
+              { "string": 2, "fret": 12, "harmonic": { "type": "natural", "fret": 12 } }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "let_ring": true,
+            "notes": [
+              { "string": 3, "fret": 7, "harmonic": { "type": "natural", "fret": 7 } }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "text": "A.H.",
+            "let_ring": true,
+            "notes": [
+              { "string": 1, "fret": 2, "harmonic": { "type": "artificial", "fret": 12 } }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "whole",
+            "let_ring": true,
+            "notes": [
+              { "string": 6, "fret": 0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 5,
+      "section": { "letter": "A", "text": "Theme" },
+      "repeat_start": true,
+      "voices": {
+        "0": [
+          {
+            "duration": "quarter",
+            "dynamic": "MF",
+            "hairpin": "crescendo",
+            "arpeggio": "down",
+            "chord": "Dadd9",
+            "notes": [
+              { "string": 1, "fret": 4 },
+              { "string": 2, "fret": 0 },
+              { "string": 3, "fret": 2 }
+            ]
+          },
+          {
+            "duration": "8th",
+            "dots": 1,
+            "notes": [
+              { "string": 1, "fret": 5, "ghost": true }
+            ]
+          },
+          {
+            "duration": "16th",
+            "notes": [
+              { "string": 1, "fret": 4 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 2, "fret": 2, "staccato": true }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 0, "palm_mute": true }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 6, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 4, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 5, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 4, "fret": 0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 6,
+      "voices": {
+        "0": [
+          {
+            "duration": "half",
+            "dynamic": "F",
+            "brush": "down",
+            "chord": "G6",
+            "notes": [
+              { "string": 1, "fret": 0 },
+              { "string": 2, "fret": 0 },
+              { "string": 3, "fret": 2 },
+              { "string": 4, "fret": 4 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 7, "slide": "into_from_below" }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 5, "slide": "out_down" }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 6, "fret": 5 }
+            ]
+          },
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 5, "fret": 5 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 7,
+      "tempo": { "bpm": 84, "unit": "quarter", "text": "rit." },
+      "voices": {
+        "0": [
+          {
+            "duration": "quarter",
+            "hairpin": "decrescendo",
+            "chord": "A7sus4",
+            "notes": [
+              { "string": 1, "fret": 4 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 1, "fret": 2 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 2, "fret": 4 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "notes": [
+              { "string": 2, "fret": 2 }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 5, "fret": 0 }
+            ]
+          },
+          {
+            "duration": "half",
+            "notes": [
+              { "string": 4, "fret": 2 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 8,
+      "alternate_endings": [1],
+      "repeat_end": true,
+      "repeat_count": 2,
+      "voices": {
+        "0": [
+          {
+            "duration": "half",
+            "let_ring": true,
+            "notes": [
+              { "string": 2, "fret": 0 },
+              { "string": 3, "fret": 2 }
+            ]
+          },
+          {
+            "duration": "quarter",
+            "rest": true
+          },
+          {
+            "duration": "quarter",
+            "pick_stroke": "up",
+            "notes": [
+              { "string": 1, "fret": 0 }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "whole",
+            "notes": [
+              { "string": 6, "fret": 0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 9,
+      "section": { "letter": "B", "text": "Ending" },
+      "alternate_endings": [2],
+      "tempo": { "bpm": 96, "unit": "quarter", "text": "a tempo" },
+      "voices": {
+        "0": [
+          {
+            "duration": "half",
+            "dynamic": "MP",
+            "arpeggio": "up",
+            "chord": "Dadd9",
+            "notes": [
+              { "string": 1, "fret": 4 },
+              { "string": 2, "fret": 0 },
+              { "string": 3, "fret": 2 }
+            ]
+          },
+          {
+            "duration": "half",
+            "let_ring": true,
+            "notes": [
+              { "string": 1, "fret": 12, "harmonic": { "type": "natural", "fret": 12 } }
+            ]
+          }
+        ],
+        "1": [
+          {
+            "duration": "whole",
+            "let_ring": true,
+            "notes": [
+              { "string": 6, "fret": 0 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "number": 10,
+      "fermatas": [
+        { "type": "Long", "offset": "0/1", "length": 1.0 }
+      ],
+      "voices": {
+        "0": [
+          {
+            "duration": "whole",
+            "dynamic": "P",
+            "arpeggio": "up",
+            "chord": "Dsus4",
+            "let_ring": true,
+            "notes": [
+              { "string": 1, "fret": 0 },
+              { "string": 2, "fret": 0 },
+              { "string": 3, "fret": 2 },
+              { "string": 4, "fret": 0 },
+              { "string": 5, "fret": 0 },
+              { "string": 6, "fret": 0 }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

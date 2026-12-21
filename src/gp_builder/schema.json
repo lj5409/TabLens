@@ -1,0 +1,334 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tablens.local/schemas/fingerstyle-score.schema.json",
+  "title": "TabLens Intermediate Fingerstyle Score Schema",
+  "description": "Human-readable and AI-authorable intermediate JSON score format compiled to native Guitar Pro 8 (.gp) files by src.gp_builder.",
+  "type": "object",
+  "required": ["bars"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "artist": { "type": "string" },
+        "album": { "type": "string" },
+        "words": { "type": "string" },
+        "music": { "type": "string" },
+        "words_and_music": { "type": "string" },
+        "copyright": { "type": "string" },
+        "tabber": { "type": "string" },
+        "instructions": { "type": "string" },
+        "notices": { "type": "string" }
+      }
+    },
+    "track": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "default": "Acoustic Guitar (Steel)" },
+        "short_name": { "type": "string", "default": "s.guit." },
+        "tuning": {
+          "description": "Preset name ('standard', 'drop_d', 'dadgad', 'open_d', 'open_d6', 'open_g', 'open_c', 'eb_ab_c_g_bb_c', 'd_g_d_g_a_d', 'dgdgad', etc.) OR array of 6 scientific pitches / MIDI integers ordered low->high (string 6 .. string 1).",
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 8,
+              "items": { "oneOf": [{ "type": "string" }, { "type": "integer", "minimum": 0, "maximum": 127 }] }
+            }
+          ]
+        },
+        "tuning_label": { "type": "string" },
+        "show_tuning_label": { "type": "boolean" },
+        "capo": { "type": "integer", "minimum": 0, "maximum": 15, "default": 0 },
+        "capo_impacts_notation": {
+          "type": "boolean",
+          "default": true,
+          "description": "true (GP8 default): standard notation displays sounding pitch (tuning+capo+fret). false: sets Transpose Chromatic=+capo and transposes MasterBar concert key by +capo so standard staff displays capo-relative written pitch & key while playback sounds at capo pitch."
+        },
+        "fret_count": { "type": "integer", "minimum": 12, "maximum": 36, "default": 24 }
+      }
+    },
+    "layout": {
+      "type": "object",
+      "properties": {
+        "bars_per_line": { "type": "integer", "minimum": 1, "maximum": 12, "default": 4 }
+      }
+    },
+    "time_signature": { "type": "string", "pattern": "^[1-9][0-9]*/(1|2|4|8|16|32)$", "default": "4/4" },
+    "key": {
+      "type": "object",
+      "properties": {
+        "accidentals": { "type": "integer", "minimum": -7, "maximum": 7, "default": 0 },
+        "mode": { "type": "string", "enum": ["Major", "Minor"], "default": "Major" }
+      }
+    },
+    "tempo": {
+      "oneOf": [
+        { "type": "number", "minimum": 10, "maximum": 400 },
+        {
+          "type": "object",
+          "required": ["bpm"],
+          "properties": {
+            "bpm": { "type": "number", "minimum": 10, "maximum": 400 },
+            "unit": { "type": "string", "enum": ["eighth", "8th", "quarter", "dotted_quarter", "half", "dotted_half"], "default": "quarter" },
+            "text": { "type": "string" }
+          }
+        }
+      ]
+    },
+    "default_dynamic": {
+      "type": "string",
+      "enum": ["PPP", "PP", "P", "MP", "MF", "F", "FF", "FFF"],
+      "default": "MF"
+    },
+    "triplet_feel": {
+      "type": "string",
+      "description": "Initial swing/shuffle feel persisted across bars until overridden on a bar. Canonical GP8 values: 'None', 'Triplet8th' (aliases: 'swing', 'swing_8th', '8th', 'shuffle'), 'Triplet16th', 'Dotted8th', 'Dotted16th', 'Scottish8th', 'Scottish16th'.",
+      "enum": [
+        "None", "NoTripletFeel", "straight", "off",
+        "Triplet8th", "swing", "swing_8th", "8th", "shuffle",
+        "Triplet16th", "swing_16th", "16th",
+        "Dotted8th", "Dotted16th", "Scottish8th", "Scottish16th"
+      ]
+    },
+    "chords": {
+      "type": "array",
+      "description": "Optional upfront chord definitions with custom fretboard diagrams.",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "base_fret": { "type": "integer", "minimum": 0 },
+          "frets": {
+            "description": "Array [str6..str1] of frets (-1/null=muted) or object {'1': fret, ..., '6': fret}.",
+            "oneOf": [
+              { "type": "array", "items": { "type": ["integer", "null"] } },
+              { "type": "object" }
+            ]
+          }
+        }
+      }
+    },
+    "bars": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/bar" }
+    }
+  },
+  "$defs": {
+    "bar": {
+      "type": "object",
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "time_signature": { "type": "string" },
+        "triplet_feel": {
+          "type": "string",
+          "description": "Per-bar swing/shuffle feel override persisted to subsequent bars until changed again (e.g. 'Triplet8th' / 'swing', or 'None' to cancel).",
+          "enum": [
+            "None", "NoTripletFeel", "straight", "off",
+            "Triplet8th", "swing", "swing_8th", "8th", "shuffle",
+            "Triplet16th", "swing_16th", "16th",
+            "Dotted8th", "Dotted16th", "Scottish8th", "Scottish16th"
+          ]
+        },
+        "key": {
+          "type": "object",
+          "properties": {
+            "accidentals": { "type": "integer", "minimum": -7, "maximum": 7 },
+            "mode": { "type": "string", "enum": ["Major", "Minor"] }
+          }
+        },
+        "tempo": {
+          "oneOf": [
+            { "type": "number" },
+            {
+              "type": "object",
+              "properties": {
+                "bpm": { "type": "number" },
+                "unit": { "type": "string" },
+                "text": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "anacrusis": { "type": "boolean" },
+        "free_time": { "type": "boolean" },
+        "double_bar": { "type": "boolean" },
+        "repeat_start": { "type": "boolean" },
+        "repeat_end": { "type": "boolean" },
+        "repeat_count": { "type": "integer", "minimum": 2 },
+        "alternate_endings": {
+          "oneOf": [
+            { "type": "integer", "minimum": 1, "maximum": 8 },
+            { "type": "array", "items": { "type": "integer", "minimum": 1, "maximum": 8 } }
+          ]
+        },
+        "section": {
+          "oneOf": [
+            { "type": "string" },
+            {
+              "type": "object",
+              "properties": {
+                "letter": { "type": "string" },
+                "text": { "type": "string" }
+              }
+            }
+          ]
+        },
+        "directions": {
+          "type": "object",
+          "properties": {
+            "target": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] },
+            "jump": { "oneOf": [{ "type": "string" }, { "type": "array", "items": { "type": "string" } }] }
+          }
+        },
+        "fermatas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": { "type": "string", "enum": ["Short", "Medium", "Long"] },
+              "offset": { "type": "string", "default": "0/1" },
+              "length": { "type": "number", "default": 0.5 }
+            }
+          }
+        },
+        "beats": {
+          "description": "Shorthand for single-voice bar (equivalent to voices: {'0': [...] }).",
+          "type": "array",
+          "items": { "$ref": "#/$defs/beat" }
+        },
+        "voices": {
+          "description": "Up to 4 voices ('0'..'3'); voice 0 = melody/upper (stems up in multi-voice), voice 1 = bass/lower (stems down).",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": { "$ref": "#/$defs/beat" }
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": ["array", "null"],
+                "items": { "$ref": "#/$defs/beat" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "beat": {
+      "type": "object",
+      "required": ["duration"],
+      "properties": {
+        "duration": { "type": "string", "enum": ["whole", "half", "quarter", "8th", "eighth", "16th", "32nd", "64th"] },
+        "dots": { "type": "integer", "enum": [0, 1, 2], "default": 0 },
+        "tuplet": {
+          "oneOf": [
+            { "type": "string", "enum": ["triplet", "quintuplet", "sextuplet", "septuplet", "duplet"] },
+            { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer" } },
+            {
+              "type": "object",
+              "required": ["num", "den"],
+              "properties": {
+                "num": { "type": "integer", "minimum": 1 },
+                "den": { "type": "integer", "minimum": 1 }
+              }
+            }
+          ]
+        },
+        "rest": { "type": "boolean" },
+        "grace": { "type": "string", "enum": ["before-beat", "on-beat"] },
+        "dynamic": { "type": "string", "enum": ["PPP", "PP", "P", "MP", "MF", "F", "FF", "FFF"] },
+        "hairpin": { "type": "string", "enum": ["crescendo", "decrescendo", "cresc", "dim"] },
+        "arpeggio": { "type": "string", "enum": ["up", "down"] },
+        "brush": { "type": "string", "enum": ["up", "down"] },
+        "pick_stroke": { "type": "string", "enum": ["up", "down"] },
+        "ottava": { "type": "string", "enum": ["8va", "8vb", "15ma", "15mb"] },
+        "stem": { "type": "string", "enum": ["up", "down", "auto"] },
+        "chord": { "oneOf": [{ "type": "string" }, { "type": "object" }] },
+        "text": { "type": "string" },
+        "let_ring": { "type": "boolean" },
+        "palm_mute": { "type": "boolean" },
+        "notes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/note" }
+        }
+      }
+    },
+    "note": {
+      "type": "object",
+      "required": ["string", "fret"],
+      "properties": {
+        "string": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6,
+          "description": "Guitarist string number: 1 = highest-pitch/thinnest string (top TAB line), 6 = lowest-pitch/thickest string (bottom TAB line)."
+        },
+        "fret": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 36,
+          "description": "Capo-relative fret number shown on TAB (0 = open at capo)."
+        },
+        "tie_start": { "type": "boolean" },
+        "tie_end": { "type": "boolean" },
+        "hopo": { "type": "string", "enum": ["origin", "destination", "both", "hammer", "pull"] },
+        "slide": {
+          "oneOf": [
+            { "type": "string", "enum": ["shift", "legato", "out_down", "out_up", "into_from_below", "into_from_above"] },
+            { "type": "array", "items": { "type": "string" } }
+          ]
+        },
+        "harmonic": {
+          "oneOf": [
+            { "type": "string", "enum": ["natural", "artificial", "tap", "pinch", "semi", "feedback"] },
+            {
+              "type": "object",
+              "properties": {
+                "type": { "type": "string", "enum": ["natural", "artificial", "tap", "pinch", "semi", "feedback"] },
+                "fret": { "type": "number" }
+              }
+            }
+          ]
+        },
+        "dead": { "type": "boolean", "description": "Dead/muted percussive note rendered as X." },
+        "ghost": { "type": "boolean", "description": "Ghost note rendered in parentheses." },
+        "let_ring": { "type": "boolean" },
+        "palm_mute": { "type": "boolean" },
+        "tapped": { "type": "boolean" },
+        "left_hand_tapped": { "type": "boolean" },
+        "vibrato": { "oneOf": [{ "type": "boolean" }, { "type": "string", "enum": ["slight", "wide"] }] },
+        "accent": { "type": "boolean" },
+        "heavy_accent": { "type": "boolean" },
+        "staccato": { "type": "boolean" },
+        "tenuto": { "type": "boolean" },
+        "left_finger": { "type": "string", "enum": ["T", "0", "1", "2", "3", "4", "Open"] },
+        "right_finger": { "type": "string", "enum": ["p", "i", "m", "a", "c"] },
+        "bend": {
+          "type": "object",
+          "properties": {
+            "semitones": { "type": "number" },
+            "origin_value": { "type": "number" },
+            "middle_value": { "type": "number" },
+            "destination_value": { "type": "number" }
+          }
+        },
+        "accidental_style": { "type": "string", "enum": ["sharp", "flat"] },
+        "pitch_override": {
+          "description": "Optional pitch override for extended techniques (e.g., behind-the-fret / reverse-side picking) that preserves <Fret> and <String> verbatim on TAB while decoupling ConcertPitch, TransposedPitch, and Midi. Uses WRITTEN TREBLE-STAFF OCTAVE convention (as printed on the 5-line treble staff): 'D5' (MIDI 74) = treble line 4 (= open str 1 D4); 'C6' (MIDI 84) = 2 ledger lines above treble staff (= guitar-octave C5 MIDI 72; sounding MIDI = 72 + capo when capo_impacts_notation=false). Note: GP8 reads TransposedPitch/ConcertPitch/Midi directly; alphaTab derives stringed-note staff display strictly from string+fret.",
+          "oneOf": [
+            { "type": "string" },
+            { "type": "integer", "minimum": 12, "maximum": 127 }
+          ]
+        }
+      }
+    }
+  }
+}

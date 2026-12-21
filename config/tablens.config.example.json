@@ -1,0 +1,10 @@
+{
+  "_comment": "Example TabLens configuration. Copy to tablens.config.json (project) or ~/.tablens/config.json (per user) and edit. Create it interactively with: python tools/tablens_setup.py init",
+  "toolchain_root": "C:/path/to/TabLens",
+  "workspace_root": "C:/path/to/your/tabs/workspace",
+  "output_dir": "C:/path/to/your/tabs/output",
+  "tabber": "Your Name w/ Your Model",
+  "model": "Your Model",
+  "gp8_exe": "C:/Program Files/Arobas Music/Guitar Pro 8/GuitarPro.exe",
+  "python": "C:/path/to/TabLens/.venv/Scripts/python.exe"
+}

@@ -1,0 +1,14 @@
+{
+  "name": "alphatab-verify",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Headless Guitar Pro (.gp) round-trip parser verifier and score-to-SVG/PNG renderer using @coderline/alphatab",
+  "scripts": {
+    "verify": "node verify_render.mjs"
+  },
+  "dependencies": {
+    "@coderline/alphatab": "latest",
+    "@resvg/resvg-js": "latest"
+  }
+}
