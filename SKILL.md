@@ -1,5 +1,5 @@
 ---
-name: pdf-guitarpro
+name: tablens
 description: Use when converting guitar tablature scans, tab images or tab PDFs into native Guitar Pro 8 (.gp) files, rebuilding pure-vector HD PDF editions of scanned tab books, extracting book tracklists/tunings, or visually auditing generated Guitar Pro scores against source scans.
 ---
 
