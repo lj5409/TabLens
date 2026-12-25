@@ -40,7 +40,7 @@ Instead of trusting a model's best guess, TabLens wraps transcription in **three
    Multi-voice bars can be written in a 1-line-per-voice shorthand (`src/gp_builder/GRID_SHORTHAND.md`)
    with exact rational duration checking, harmonic-offset warnings, and cross-voice unison detection
    before compilation. Compiled `.gp` archives are parsed and rendered back to per-system PNGs by
-   [alphaTab](https://www.alphaTab.com/) for side-by-side visual diffing against the guided crops.
+   [alphaTab](https://github.com/CoderLine/alphaTab) for side-by-side visual diffing against the guided crops.
 
 3. **Real Guitar Pro 8 ground-truth check**
    The final `.gp` is opened in Guitar Pro 8, `F4` (Check Bar Duration) must pass on every bar, and
@@ -206,7 +206,7 @@ TabLens/
   [LICENSE](LICENSE) and <https://github.com/the-shop/mitnc>. `NC` means No Capture (not
   NonCommercial); TDM rights are reserved under EU 2019/790 Art. 4(3).
 - **Third-party libraries** (not vendored):
-  - [alphaTab](https://www.alphaTab.com/) & [resvg-js](https://github.com/yisibl/resvg-js) — **MPL-2.0** (unmodified npm dependencies)
+  - [alphaTab](https://github.com/CoderLine/alphaTab) & [resvg-js](https://github.com/yisibl/resvg-js) — **MPL-2.0** (unmodified npm dependencies)
   - [Pillow](https://python-pillow.org/) (MIT-CMU) · [NumPy](https://numpy.org/) (BSD-3-Clause)
   - [PyMuPDF](https://pymupdf.readthedocs.io/) — **AGPL-3.0 or commercial** (optional, PDF only; swap for `pypdfium2`/Poppler if you need a permissive stack)
   - [Guitar Pro 8](https://www.arobasmusic.com/) — proprietary; template files are extracted locally from your own install via `bootstrap-template` into git-ignored `src/gp_builder/template/`.

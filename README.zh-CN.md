@@ -32,7 +32,7 @@
    无损切分每一行大谱表（自动识别电子矢量 PDF、抗密集符杠配对、扫描件自动纠偏），按琴弦配色（1 = 红 … 6 = 紫）重绘，并输出带六线谱-五线谱竖直对齐虚线的 1.5× 单小节放大图（`bars-guide`）。独立 CV 审计器逐小节核查弦位占用、数字墨团数量（含扫弦箭头剥离与人工泛音双墨团豁免）和起音分布，通过 `audit_feedback.py` 仅将报警小节交回定向自修复。
 
 2. **紧凑 `grid_shorthand` 速记 DSL 与无头回环渲染**
-   密集多声部小节可用每声部一行的速记格式（[`src/gp_builder/GRID_SHORTHAND.md`](src/gp_builder/GRID_SHORTHAND.md)）编写，在编译前完成精确有理数时长校验、人工泛音偏移提醒与跨声部同弦重音检测。编译出的 `.gp` 由 [alphaTab](https://www.alphaTab.com/) 渲染回逐行 PNG，与引导图逐行视觉比对。
+   密集多声部小节可用每声部一行的速记格式（[`src/gp_builder/GRID_SHORTHAND.md`](src/gp_builder/GRID_SHORTHAND.md)）编写，在编译前完成精确有理数时长校验、人工泛音偏移提醒与跨声部同弦重音检测。编译出的 `.gp` 由 [alphaTab](https://github.com/CoderLine/alphaTab) 渲染回逐行 PNG，与引导图逐行视觉比对。
 
 3. **真机 Guitar Pro 8 终验**
    在 Guitar Pro 8 中打开成品，`F4`（检验小节时长）必须全部通过，并在应用内复核泛音、`8va`、滑音、倚音与延长记号——因为 alphaTab 会忽略 GPIF 泛音基音，对 `<Fret>0</Fret>` 连音泛音的显示也与 GP8 不同。
@@ -179,7 +179,7 @@ TabLens/
 
 - **本项目代码：** 版权所有 © 2026 TabLens contributors，采用 **MITNC-1.1**（MIT + No Capture，SPDX `LicenseRef-MITNC-1.1`；源码可用，非 OSI 开源），详见 [LICENSE](LICENSE) 与 <https://github.com/the-shop/mitnc>。`NC` 指 No Capture（非“禁止商用”）；TDM 权利按 EU 2019/790 第 4(3) 条保留。
 - **第三方依赖**（不随仓库分发）：
-  - [alphaTab](https://www.alphaTab.com/) 与 [resvg-js](https://github.com/yisibl/resvg-js) — **MPL-2.0**（未修改的 npm 依赖）
+  - [alphaTab](https://github.com/CoderLine/alphaTab) 与 [resvg-js](https://github.com/yisibl/resvg-js) — **MPL-2.0**（未修改的 npm 依赖）
   - [Pillow](https://python-pillow.org/)（MIT-CMU）· [NumPy](https://numpy.org/)（BSD-3-Clause）
   - [PyMuPDF](https://pymupdf.readthedocs.io/) — **AGPL-3.0 或商业许可**（仅 PDF 功能需要；如需宽松许可可替换为 `pypdfium2`/Poppler）
   - [Guitar Pro 8](https://www.arobasmusic.com/) — 专有软件；模板资产通过 `bootstrap-template` 从你自己的安装提取到 git 忽略的 `src/gp_builder/template/`。

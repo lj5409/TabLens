@@ -38,7 +38,7 @@ permissively licensed renderer such as `pypdfium2` or Poppler's `pdftoppm`.
 
 | Package | Role in TabLens | Licence | Upstream |
 |---|---|---|---|
-| **@coderline/alphaTab** | parses the compiled `.gp` and renders it to SVG/PNG for the headless round-trip check (`tools/alphatab_verify/verify_render.mjs`) | **MPL-2.0** | https://www.alphaTab.com/ · https://github.com/CoderLine/alphaTab |
+| **@coderline/alphaTab** | parses the compiled `.gp` and renders it to SVG/PNG for the headless round-trip check (`tools/alphatab_verify/verify_render.mjs`) | **MPL-2.0** | https://github.com/CoderLine/alphaTab |
 | **@resvg/resvg-js** | SVG → PNG rasterisation for the headless renderer | **MPL-2.0** | https://github.com/yisibl/resvg-js |
 
 Both packages are installed from npm and are used **unmodified**. Their own source, licence files
