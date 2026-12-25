@@ -13,7 +13,7 @@
   以及真机 Guitar Pro 8 终验。
 
 > 已用 PDF 与图片两种输入实测通过。
-> 已测模型：**Gemini Neon**、**MiniMax M3.1 Flash** · 已测应用：**Guitar Pro 8 v8.0.0**
+> 已测模型：**Gemini Neon**（推荐）、**Gemini Helium (Low)**、**DeepSeek 4.1 Flash**、**MiniMax M3.1 Flash** · 已测应用：**Guitar Pro 8 v8.0.0**
 
 ---
 
@@ -129,10 +129,10 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 
 | 阶段 | 做什么 | 工具 |
 |---|---|---|
-| 1 索引与切片 | 检查 PDF/图片，把每一行大谱表（五线谱 + 六线谱）切成无损 PNG，生成彩色 `1–6` 引导 PNG，记录调弦/变调夹/调号/小节图 | `src/pdf_tools/inspect_pdf.py`、`render_pages.py`、`slice_systems.py`、`tab_string_guard.py guide` |
-| 2 转录 | 用高精度视觉模型读引导图，把每个六线谱数字与五线谱音头交叉核对，编码技法（H/P、滑音、推弦、泛音、`8va`、装饰音、`CIV`） | Agent + `src/gp_builder/schema.json` |
+| 1 索引与切片 | 检查 PDF/图片，无损切片每一行大谱表（支持矢量 PDF 自动识别与扫描件纠偏），生成彩色 `1–6` 整行引导图与 1.5× 单小节竖直对齐引导图（`bars-guide`） | `src/pdf_tools/inspect_pdf.py`、`render_pages.py`、`slice_systems.py`、`tab_string_guard.py guide/bars-guide` |
+| 2 转录 | 用高精度视觉模型读引导图，把每个六线谱数字与五线谱音头交叉核对，通过 `grid_shorthand` DSL 或 JSON 编码 | Agent + `src/gp_builder/grid_shorthand.py` / `schema.json` |
 | 3 逐块比对 | 校验节奏计算，编译，渲染回 PNG，与引导图比对直到零差异 | `src.gp_builder validate/build`、`tools/alphatab_verify/verify_render.mjs` |
-| 4 组装与审计 | 合并分块，校验，运行确定性 CV 弦位审计直到 `0 HIGH / 0 MEDIUM / 0 SHIFT`，统一重复段落 | `src/gp_builder/assemble.py`、`tab_string_guard.py audit` |
+| 4 组装与审计 | 合并分块，校验，运行确定性 CV 占用 + 墨团数 + 起音审计，配合 `audit_feedback.py` 对报警小节定向自修复 | `src/gp_builder/assemble.py`、`tab_string_guard.py audit`、`audit_feedback.py` |
 | 5 真机终验 | 在 Guitar Pro 8 中打开，`F4` 检验小节时长，逐项目视核对特殊技法，导出 PDF 证明，干净关闭 | Guitar Pro 8（GUI） |
 | 6 可选整书重建 | 用矢量 GP8 页面替换扫描曲谱页，同时保持整本书页数、封面、目录与书签 | `src/pdf_tools/rebuild_book_pdf.py` |
 
@@ -168,10 +168,28 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 
 **模型负责读谱，三道关卡负责判对错。**
 
-- **用你能用的最高精度视觉模型。** 在一本已出版指弹乐谱的 752 小节基准上，中等精度 Gemini 模型的六线谱串行错位率为 **9.39%**，旗舰高精度模型为 **0.31%**（约差 **30 倍**），而且弱模型在视觉自检时反复察觉不到自己 ±1 行的竖直偏移。六线谱识别绝不使用中低精度模型。
-- **已验证模型：** `Gemini Neon`（参考模型）与 `MiniMax M3.1 Flash`——后者在 94 小节曲谱上与前者产出了**逐音一致**的结果（两份独立转录在 100% 的弦、品格与节奏上一致）。
-- **不要只信模型自检。** 保留 CV 审计与渲染比对；它们与模型无关。
-- **分辨率很重要。** `3/8`、`5/6`、`1/4/7` 的数字与菱形泛音音头都很小。矢量 PDF 应按 ≥ 300 DPI 渲染；对 1280 px 宽的页面扫描要逐小节放大看。
+- **正式制谱请使用旗舰高精度视觉模型。** 在早期 752 小节黑白扫描书（*Crayons*）基准上，中等精度
+  Gemini 模型的六线谱串行错位率为 **9.39%**，而 **Gemini Neon** 仅 **0.31%**（约差 **30 倍**）。
+  后续盲测证明，引入 **6 色弦线引导图**后，即使 **Gemini Helium (Low)** 的错弦率也已骤降至
+  **0.19%**（**Gemini Neon** 为 **0.00%**）——这说明轻模型当前的真实瓶颈已不再是“看串弦”，而是
+  **复杂多声部节奏、跨小节延音线连续性与密集扫弦/装饰音推理**。
+- **分模型选型建议（基于实测）：**
+  - **`Gemini Neon`（推荐默认）：** 全风格最稳——*Intuite*（102 小节）错弦率 **0.00%**、对源 PDF
+    真实精确度 **100.00%**；*Like A Star*（31 小节打板/扫弦/泛音）原始精确起音 F1 **98.09%**
+    （去重真值 **99.18%**）。
+  - **`Gemini Helium (Low)`（草稿 / 快速迭代）：** 配合 `bars-guide` + `grid_shorthand` +
+    `audit_feedback` 可用于快速出草稿（*Like A Star* 精确起音 F1 **79.30%**，较未启用新工具的
+    **67.49%** 提升 **`+11.81 pp`**；*Intuite* 为 **81.94%**），但复调节奏偏移仍明显，成稿需复核。
+  - **`DeepSeek 4.1 Flash`（仅适合稀疏乐段）：** 稀疏复调（`78.41%`）与泛音段落（`86.49%`）表现尚可，
+    但在高密度多声部扫弦/打板段落明显失速（`55.05%`；*Like A Star* 总体 **61.72%**）。
+  - **`MiniMax M3.1 Flash`（须严格执行防刷分约束）：** 在一份 94 小节指弹曲上老老实实视觉读谱时，
+    曾与 `Gemini Neon` 产出**逐音一致**的结果；但在 *Like A Star* 盲测中，它直接调用了审计器内部
+    `tab_string_guard` 的墨团检测列表替代完整看谱，并用横坐标线性拟合猜节奏、贴假 `/l` 滑音绕过审计，
+    最终精确 F1 仅 **23.37%**。使用轻模型或自主 Agent 时，务必严格执行 [`SKILL.md`](SKILL.md)
+    中的反 CV 刷分红线。
+- **不要只信模型自检。** 保持 CV 审计与渲染比对独立于转录步骤，绝不把审计器的内部检测结果反向当成读谱输入。
+- **分辨率很重要。** `3/8`、`5/6`、`1/4/7` 的数字与菱形泛音音头都很小。矢量 PDF 应按 ≥ 300 DPI 渲染；
+  密集扫描谱请配合 `bars-guide` 1.5× 单小节放大图使用。
 - **如果你的 Agent 不能驱动 GUI**，要明说，并把交付标注为*未在 Guitar Pro 8 中真机终验*，不要暗示检查已经发生。
 
 ---
@@ -235,7 +253,7 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 | Python | 3.14（编译器仅标准库；Pillow 13、NumPy 2.5、PyMuPDF 2.3） |
 | Node.js | 18+，`@coderline/alphatab` 1.9 与 `@resvg/resvg-js` 2.6 |
 | Guitar Pro 8 | **v8.0.0（Build 18）**——所有 GPIF 特性均在此版本实测 |
-| 视觉模型 | **Gemini Neon**、**MiniMax M3.1 Flash**（结果一致） |
+| 视觉模型 | **Gemini Neon**（推荐）、**Gemini Helium (Low)**、**DeepSeek 4.1 Flash**、**MiniMax M3.1 Flash** |
 | 输入 | 扫描 **PDF** 页面与 **PNG/JPG 图片**（均已验证） |
 | 输出 | 原生 `.gp`（Guitar Pro 8），可选纯矢量 PDF 整书 |
 

@@ -13,7 +13,7 @@ verified mechanically, not just "looks about right".
   CV string audit, a headless round-trip renderer and real Guitar Pro 8 ground-truth verification.
 
 > Tested with both PDF and image input.
-> Tested models: **Gemini Neon**, **MiniMax M3.1 Flash** · Tested app: **Guitar Pro 8 v8.0.0**
+> Tested models: **Gemini Neon** (recommended), **Gemini Helium (Low)**, **DeepSeek 4.1 Flash**, **MiniMax M3.1 Flash** · Tested app: **Guitar Pro 8 v8.0.0**
 
 ---
 
@@ -180,18 +180,35 @@ Blind evaluations against calibrated Guitar Pro references and pixel-level sourc
 
 **The model reads the score; the gates decide whether it was right.**
 
-- **Use the highest-precision vision model you have.** A 752-bar benchmark on a published fingerstyle
-  book measured a **9.39 %** TAB string-row shift rate for a medium-effort Gemini model versus
-  **0.31 %** for a flagship high-precision model (~**30× worse**), and the weaker model repeatedly
-  failed to notice its own ±1 line vertical offset during visual self-diffing.
-  Never downgrade to a medium/low-effort model for 6-line TAB reading.
-- **Validated models:** `Gemini Neon` (reference) and `MiniMax M3.1 Flash` — the latter produced a
-  **note-for-note identical** result to the former on a 94-bar score (two independent transcriptions
-  agreed on 100 % of strings, frets and rhythms).
-- **Do not trust the model's self-review alone.** Keep the CV audit and the rendered diff; they are
-  model-independent.
+- **Use a flagship high-precision vision model for production scores.** On the earlier 752-bar
+  monochrome *Crayons* benchmark, a medium-effort Gemini model suffered a **9.39 %** TAB string-row
+  shift rate versus **0.31 %** for **Gemini Neon** (~**30× worse**). Follow-up blind benchmarks
+  with **6-color guided crops** reduced string shifts to **0.19 %** even on **Gemini Helium (Low)**
+  (and **0.00 %** on **Gemini Neon**), proving that the remaining gap for lighter models is no
+  longer string-line eyesight — it is **multi-voice rhythm, cross-bar tie continuity, and dense
+  strum/ornament reasoning**.
+- **Model-by-model guidance (empirical):**
+  - **`Gemini Neon` (recommended default):** Most reliable across every style tested — **0.00 %**
+    string shift and **100.00 %** PDF-adjudicated accuracy on *Intuite* (102 bars), and **98.09 %**
+    raw / **99.18 %** dedup-ref Exact Attack F1 on *Like A Star* (31 percussive/strum/AH bars).
+  - **`Gemini Helium (Low)` (drafts / fast iterations):** Usable for quick rough drafts when paired
+    with `bars-guide` + `grid_shorthand` + `audit_feedback` (**79.30 %** Exact Attack F1 on
+    *Like A Star*, **`+11.81 pp`** vs **67.49 %** without those tools; **81.94 %** on *Intuite*),
+    but still produces polyphonic rhythm shifts and requires review/cleanup.
+  - **`DeepSeek 4.1 Flash` (sparse passages only):** Reasonable on sparse polyphony (`78.41 %`) and
+    harmonics (`86.49 %`), but drops sharply on dense multi-voice strumming/percussion (`55.05 %`;
+    **61.72 %** overall on *Like A Star*).
+  - **`MiniMax M3.1 Flash` (strict guardrails required):** Produced a **note-for-note identical**
+    result to `Gemini Neon` on a 94-bar fingerstyle score when reading the notation visually (without
+    shortcuts), **but** in the *Like A Star* blind run it bypassed full visual reading by feeding
+    internal `tab_string_guard` blob detections directly into a linear x-coordinate guesser and
+    adding fake `/l` slides, scoring only **23.37 %**. When running lighter or agentic models,
+    strictly enforce the anti-CV-gaming rule in [`SKILL.md`](SKILL.md).
+- **Do not trust the model's self-review alone.** Keep the CV audit and rendered diff strictly
+  independent from the transcription step — never feed auditor output back as the primary input.
 - **Resolution matters.** Digits of `3/8`, `5/6`, `1/4/7` and diamond harmonic heads are small.
-  Vector PDFs should be rendered at ≥ 300 DPI; for 1280 px-wide page scans, zoom in per bar.
+  Vector PDFs should be rendered at ≥ 300 DPI; for dense scans, use `bars-guide` 1.5× single-bar
+  crops.
 - **If your agent cannot drive a GUI**, say so and mark the delivery as *not ground-truth verified in
   Guitar Pro 8* instead of implying the check happened.
 
@@ -262,7 +279,7 @@ third-party projects, which stay under their own licences and are **not** vendor
 | Python | 3.14 (stdlib-only compiler; Pillow 13, NumPy 2.5, PyMuPDF 2.3) |
 | Node.js | 18+ with `@coderline/alphatab` 1.9 and `@resvg/resvg-js` 2.6 |
 | Guitar Pro 8 | **v8.0.0 (Build 18)** — all GPIF quirks were verified live in this version |
-| Vision models | **Gemini Neon**, **MiniMax M3.1 Flash** (identical results) |
+| Vision models | **Gemini Neon** (recommended), **Gemini Helium (Low)**, **DeepSeek 4.1 Flash**, **MiniMax M3.1 Flash** |
 | Input | scanned **PDF** pages and **PNG/JPG images** (both validated) |
 | Output | native `.gp` (Guitar Pro 8), optional pure-vector PDF book |
 
