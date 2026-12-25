@@ -1,38 +1,43 @@
 # TabLens
 
-**EN:** TabLens: An AI Agent skill that converts guitar tab images and PDFs into Guitar Pro files.
-**中文：** TabLens：基于视觉 AI 的吉他谱（图片/PDF）转 Guitar Pro 自动化 Skill。
+[English](README.md) | [简体中文](README.zh-CN.md)
+
+**TabLens: An AI Agent skill that converts guitar tab images and PDFs into Guitar Pro files.**
 
 Turn scanned or photographed guitar tablature into genuine, playable **Guitar Pro 8 (`.gp`)** files —
 verified mechanically, not just "looks about right".
 
-- **EN:** Converts guitar tab **PDFs and images** into native Guitar Pro 8 scores, with a deterministic
+- Converts guitar tab **PDFs and images** into native Guitar Pro 8 scores, with a deterministic
   CV string audit, a headless round-trip renderer and real Guitar Pro 8 ground-truth verification.
-- **中文：** 把吉他谱 **PDF 与图片**转成原生 Guitar Pro 8 曲谱，配套确定性弦位审计、无头渲染复核，
-  以及真机 Guitar Pro 8 终验。
 
-> Tested with both PDF and image input. · 已用 PDF 与图片两种输入实测通过。
+> Tested with both PDF and image input.
 > Tested models: **Gemini Neon**, **MiniMax M3.1 Flash** · Tested app: **Guitar Pro 8 v8.0.0**
 
 ---
 
-## Table of contents / 目录
+## Table of contents
 
-- [What makes TabLens different / 核心差异](#what-makes-tablens-different--核心差异)
-- [Quick start / 快速开始](#quick-start--快速开始)
-- [How the workflow runs / 工作流](#how-the-workflow-runs--工作流)
-- [Model selection notes / 模型选择注意事项](#model-selection-notes--模型选择注意事项)
-- [Dependencies & environment / 依赖与环境](#dependencies--environment--依赖与环境)
-- [Does testing need Computer Use? / 测试是否需要 Computer Use](#does-testing-need-computer-use--测试是否需要-computer-use)
-- [Third-party projects & licences / 第三方项目与许可](#third-party-projects--licences--第三方项目与许可)
-- [Tested environments / 已测试环境](#tested-environments--已测试环境)
-- [Repository layout / 仓库结构](#repository-layout--仓库结构)
-- [Limitations / 已知限制](#limitations--已知限制)
-- [Copyright & licence / 版权与许可](#copyright--licence--版权与许可)
+- [What makes TabLens different](#what-makes-tablens-different)
+- [Quick start](#quick-start)
+- [How the workflow runs](#how-the-workflow-runs)
+- [Model selection notes](#model-selection-notes)
+- [Dependencies & environment](#dependencies--environment)
+- [Does testing need Computer Use?](#does-testing-need-computer-use)
+- [Third-party projects & licences](#third-party-projects--licences)
+- [Tested environments](#tested-environments)
+- [System Overview](#system-overview)
+- [Subdirectories & System Boundaries](#subdirectories--system-boundaries)
+- [Global Invariants](#global-invariants)
+- [Global Side Effects](#global-side-effects)
+- [System Verification](#system-verification)
+- [Repository layout](#repository-layout)
+- [Limitations](#limitations)
+- [Copyright & licence](#copyright--licence)
+- [Contributing](#contributing)
 
 ---
 
-## What makes TabLens different / 核心差异
+## What makes TabLens different
 
 Most "AI tab transcription" output is a best guess. TabLens wraps the model in **three mechanical
 gates** that decide whether a score is actually correct:
@@ -57,23 +62,18 @@ Plus a set of hard-won notation rules (see [`SKILL.md`](SKILL.md)) that encode w
 actually means: `CIV` barre spans, artificial-harmonic physics, capo-relative TAB, `A.H.` encoding,
 Hammer/Pull slurs vs ties, and multi-bar markings that GP8 cannot draw as a spanning rule.
 
-大多数「AI 转谱」的结果只是猜测。TabLens 把模型包在**三道机械关卡**里，由机器而不是感觉决定对错：
-① 彩色 1–6 弦引导图 + 确定性 CV 弦位审计；② alphaTab 无头回环渲染逐行比对；③ 真机 Guitar Pro 8 验收。
-再加上 `SKILL.md` 里沉淀的记谱规则（CIV 横按分段、泛音物理、变调夹、H/P 与延音线区分、
-GP8 画不出的跨小节标记该怎么处理等）。
-
 ---
 
-## Quick start / 快速开始
+## Quick start
 
-### 1. Get the code / 获取代码
+### 1. Get the code
 
 ```bash
 git clone https://github.com/lj5409/TabLens.git
 cd TabLens
 ```
 
-### 2. Install the toolchain / 安装工具链
+### 2. Install the toolchain
 
 ```bash
 python -m venv .venv
@@ -83,9 +83,9 @@ npm install --prefix tools/alphatab_verify          # alphaTab + resvg (headless
 ```
 
 `pymupdf` is only needed for **PDF input** and for the optional book rebuild; image input works
-without it. / `pymupdf` 仅 PDF 输入与整书重建需要，纯图片输入可不装。
+without it.
 
-### 3. Register the skill with your agent / 把技能装进你的 Agent
+### 3. Register the skill with your agent
 
 | Agent | Destination |
 |---|---|
@@ -94,10 +94,10 @@ without it. / `pymupdf` 仅 PDF 输入与整书重建需要，纯图片输入可
 | Gemini CLI / Antigravity | `~/.gemini/skills/tablens/SKILL.md` |
 | Orca bot | `<bot home>/skills/tablens/SKILL.md` |
 
-Copy this repository's `SKILL.md` into that folder (keep the name `SKILL.md`; the `name:` field inside
-may stay `pdf-guitarpro` or be renamed to `tablens`).
+Copy this repository's `SKILL.md` into that folder (keep the name `SKILL.md`; the `name:` field
+inside is `tablens`).
 
-### 4. First-run setup / 首次运行配置
+### 4. First-run setup
 
 The skill never hardcodes your paths or your name. On first run it asks for them once and stores
 them in **your own** config file (`./tablens.config.json` or `~/.tablens/config.json`):
@@ -108,10 +108,9 @@ python tools/tablens_setup.py show     # print resolved config
 python tools/tablens_setup.py doctor   # check python/node/GP8/template status
 ```
 
-**EN:** the agent should ask the user for these values and never hardcode them.
-**中文：** 这些信息由使用者首次运行时提供并存入他自己的配置文件，技能本体不含任何本地隐私。
+The agent should ask the user for these values and never hardcode them.
 
-### 5. Bootstrap the Guitar Pro 8 template / 生成 Guitar Pro 8 模板
+### 5. Bootstrap the Guitar Pro 8 template
 
 ```bash
 # In Guitar Pro 8: create a new empty score and save it as seed.gp, then:
@@ -120,9 +119,9 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 
 The compiler needs Guitar Pro 8's score-view/stylesheet binaries to produce a `.gp` that the app
 opens cleanly. They are extracted **from your own install** and are **not** redistributed with this
-repository (see [Licences](#third-party-projects--licences--第三方项目与许可)).
+repository (see [Third-party projects & licences](#third-party-projects--licences)).
 
-### 6. Use the skill / 使用技能
+### 6. Use the skill
 
 Ask your agent for the job, e.g. *"Convert these tab scans into Guitar Pro files"* — the skill
 describes the full six-stage workflow (indexing → guided crops → transcription → mechanical diff →
@@ -130,7 +129,7 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ---
 
-## How the workflow runs / 工作流
+## How the workflow runs
 
 | Stage | What happens | Tool |
 |---|---|---|
@@ -143,17 +142,15 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ---
 
-## Model selection notes / 模型选择注意事项
+## Model selection notes
 
 **The model reads the score; the gates decide whether it was right.**
-模型负责「读」，三道关卡负责「判对错」。
 
 - **Use the highest-precision vision model you have.** A 752-bar benchmark on a published fingerstyle
   book measured a **9.39 %** TAB string-row shift rate for a medium-effort Gemini model versus
   **0.31 %** for a flagship high-precision model (~**30× worse**), and the weaker model repeatedly
   failed to notice its own ±1 line vertical offset during visual self-diffing.
-  **EN:** never downgrade to a medium/low-effort model for 6-line TAB reading.
-  **中文：** 六线谱识别绝不使用中低精度模型，实测串行错位率相差约 30 倍。
+  Never downgrade to a medium/low-effort model for 6-line TAB reading.
 - **Validated models:** `Gemini Neon` (reference) and `MiniMax M3.1 Flash` — the latter produced a
   **note-for-note identical** result to the former on a 94-bar score (two independent transcriptions
   agreed on 100 % of strings, frets and rhythms).
@@ -166,7 +163,7 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ---
 
-## Dependencies & environment / 依赖与环境
+## Dependencies & environment
 
 | Requirement | Why | Notes |
 |---|---|---|
@@ -177,10 +174,9 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ---
 
-## Does testing need Computer Use? / 测试是否需要 Computer Use
+## Does testing need Computer Use?
 
 **Yes for Stage 5 — the real Guitar Pro 8 check needs GUI automation.**
-**是的，Stage 5 需要 Computer Use（或等价的 GUI 自动化能力）。**
 
 - Stage 1–4 (slicing, guided crops, transcription, validation, CV audit, alphaTab render) are
   **fully headless** — pure CLI, no GUI, no screenshots.
@@ -191,16 +187,16 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ---
 
-## Third-party projects & licences / 第三方项目与许可
+## Third-party projects & licences
 
 This repository contains **our own** code (MIT, see [LICENSE](LICENSE)). It builds on the following
 third-party projects, which stay under their own licences and are **not** vendored here:
 
 | Project | Role | Licence |
 |---|---|---|
-| [alphaTab](https://www.alphaTab.com/) (`@coderline/alphaTab`) | headless `.gp` parsing + score rendering used by `verify_render.mjs` | **MPL-2.0** (file-level copyleft) |
+| [alphaTab](https://www.alphaTab.com/) (`@coderline/alphatab`) | headless `.gp` parsing + score rendering used by `verify_render.mjs` | **MPL-2.0** (file-level copyleft) |
 | [resvg-js](https://github.com/yisibl/resvg-js) (`@resvg/resvg-js`) | SVG → PNG rasterisation for the headless renderer | **MPL-2.0** |
-| [Pillow](https://python-pillow.org/) | image I/O, cropping, upscaling | MIT-CMU |
+| [Pillow](https://python-pillow.org/) | image I/O, cropping, compositing and drawing overlays | MIT-CMU |
 | [NumPy](https://numpy.org/) | ink masks in the CV string auditor | BSD-3-Clause |
 | [PyMuPDF](https://pymupdf.readthedocs.io/) | PDF page rendering & vector book composition | **AGPL-3.0 or Artifex Commercial** — see note |
 | [Guitar Pro 8](https://www.arobasmusic.com/) | target application + ground truth (proprietary) | proprietary, **not redistributed** |
@@ -224,13 +220,13 @@ third-party projects, which stay under their own licences and are **not** vendor
 
 ---
 
-## Tested environments / 已测试环境
+## Tested environments
 
 | Component | Version tested |
 |---|---|
 | OS | Windows 11 (x64) |
 | Python | 3.14 (stdlib-only compiler; Pillow 13, NumPy 2.5, PyMuPDF 2.3) |
-| Node.js | 18+ with `@coderline/alphaTab` 1.9 and `@resvg/resvg-js` 2.6 |
+| Node.js | 18+ with `@coderline/alphatab` 1.9 and `@resvg/resvg-js` 2.6 |
 | Guitar Pro 8 | **v8.0.0 (Build 18)** — all GPIF quirks were verified live in this version |
 | Vision models | **Gemini Neon**, **MiniMax M3.1 Flash** (identical results) |
 | Input | scanned **PDF** pages and **PNG/JPG images** (both validated) |
@@ -241,12 +237,51 @@ third-party projects, which stay under their own licences and are **not** vendor
 
 ---
 
-## Repository layout / 仓库结构
+## System Overview
+
+TabLens orchestrates a deterministic, multi-stage pipeline for converting guitar tablature PDFs and images into native Guitar Pro 8 (`.gp`) files:
+
+1. **Ingestion, Slicing & CV Guidance (`src/pdf_tools`)**: Inspects PDFs (`inspect_pdf.py`), rasterizes pages (`render_pages.py`), slices grand-staff systems (`slice_systems.py`), and fits 6-line TAB geometry to produce color-coded `1–6` guided crops (`tab_string_guard.py guide`).
+2. **Validation, Assembly & Native Compilation (`src/gp_builder`)**: Validates intermediate score JSON against music-theory, rational rhythm, tie, HOPO, slide, and navigation rules (`validator.py`), merges ordered chunks (`assemble.py`), and compiles GPIF XML packaged with local GP8 template assets into `.gp` ZIP archives (`compiler.py`).
+3. **Mechanical Verification & Setup (`tools`, `src/pdf_tools`)**: Runs headless `.gp` round-trip parsing and per-system SVG/PNG rendering (`tools/alphatab_verify/verify_render.mjs`), deterministic per-measure CV string-occupancy auditing (`tab_string_guard.py audit`), machine-local config/template bootstrapping (`tools/tablens_setup.py`), and optional vector book PDF reconstruction (`rebuild_book_pdf.py`).
+
+## Subdirectories & System Boundaries
+
+- `src`: Core Python packages covering PDF/image ingestion, grand-staff slicing, deterministic CV TAB-string auditing and vector book PDF rebuilding (`src/pdf_tools` — see `./src/pdf_tools/README.md`), score validation, chunk assembly and native GP8 compilation (see [`./src/gp_builder/README.md`](src/gp_builder/README.md)).
+- `tools`: Machine-local configuration, environment diagnostics, GP8 template extraction (`tablens_setup.py`), and headless Node.js `.gp` round-trip verification & SVG/PNG rendering (`./tools/alphatab_verify/README.md`).
+- Agent Skill Definition: [`./SKILL.md`](SKILL.md) - End-to-end agent workflow and guitar notation rules governing transcription, mechanical diffing, and Guitar Pro 8 ground-truth verification.
+- `config/` (non-code configuration example) and `tests/` (unit test suite and synthetic smoke fixture): excluded from package contracts.
+
+## Global Invariants
+
+- **Unified String Coordinate System**: Across intermediate JSON (`src/gp_builder/schema.json`), validation (`validator.py`), CV auditing (`tab_string_guard.py`), and alphaTab inspection (`verify_render.mjs`), guitarist strings are numbered `1..6` (`1` = highest/top TAB line, `6` = lowest/bottom TAB line); GPIF XML (`compiler.py`) deterministically inverts to `0..num_strings-1` (`num_strings - guitar_string`).
+- **Exact Rational Rhythm & Structural Continuity**: Every non-empty voice (`0..3`) in a standard bar sums via `fractions.Fraction` to the active time signature (`validator.py`); ties, hammer-ons/pull-offs, and full-score navigation jumps (`DaSegno*`, `*Coda`, `*AlFine`) are validated prior to compilation. `--chunk-mode` relaxes only specific cross-chunk checks: it allows a non-1 starting bar number, skips D.S./Segno/ToCoda/Coda/Fine target-existence checks, and waives incoming tie / HOPO-destination checks on Coda-entry bars.
+- **Capo-Relative TAB & Harmonic Math**: TAB frets (`0..fret_count`) are always capo-relative (`capo` in `0..15`). `compiler.py` enforces `<Transpose>` and key transposition when `capo_impacts_notation=False`, emits `<Fret>0</Fret>` for natural harmonics, normalizes harmonic node `3.0 -> 3.2`, and keeps all sounding MIDI pitches in `0..127`.
+- **Proprietary Asset & Config Isolation**: Guitar Pro 8 binary template files are never committed; `tools/tablens_setup.py bootstrap-template` extracts them from a user-owned `.gp` seed into `src/gp_builder/template/` (skipping `Content/score.gpif` and `*.gps`), which `compiler.py` requires on disk. Machine-local config resolves in order `--config` > `$TABLENS_CONFIG` (if that file exists) > repository-root `tablens.config.json` (if it exists) > `~/.tablens/config.json`.
+- **Mechanical Verification Gates**: `tab_string_guard.py` classifies per-measure ink-occupancy discrepancies into `HIGH` / `MEDIUM` / `OK` and ±1 string shift candidates; `tools/alphatab_verify/verify_render.mjs` exits `0` only when `.gp` parsing (`>= 1` track, `>= 1` bar) and headless SVG/PNG rendering succeed (exiting `1`, `2`, or `3` on CLI, parse, or render failures).
+
+## Global Side Effects
+
+- **Local Config & Template Provisioning (`tools/tablens_setup.py`)**: Reads `TABLENS_CONFIG`, probes Windows GP8 install paths and `PATH` for `node`, writes user config JSON (`tablens.config.json` or `~/.tablens/config.json`), and extracts binary template files into `src/gp_builder/template/`.
+- **Media, Score & Report Disk I/O (`src/pdf_tools`, `src/gp_builder`, `tools/alphatab_verify`)**: Reads PDFs, PNGs, score/analysis JSON, and system/Bravura fonts; creates output directories and writes rendered PNGs, cropped systems, guided PNGs, `.gp` ZIP archives, optional `.gpif` XML dumps, `score.svg`, `inspect.json`, CV audit JSON/Markdown reports, and rebuilt vector PDFs.
+- **Stale Render Cleanup**: `src/pdf_tools/slice_systems.py` (`slice_song_pages`) deletes pre-existing `sys_*.png` files in its target output directory before writing new system images; `tools/alphatab_verify/verify_render.mjs` deletes only files matching `sys_<digits>.png`.
+- **Process Exit Codes & Optional Desktop GUI**: CLI entrypoints communicate status on stdout/stderr and terminate with structured non-zero exit codes on validation, parse, render, or missing-file failures. Stage 5 ground-truth verification optionally launches the external Guitar Pro 8 desktop application.
+
+## System Verification
+
+- Run: `python -m unittest discover -s tests -v`
+- Environment check: `python tools/tablens_setup.py doctor`
+- Headless `.gp` round-trip render: `npm --prefix tools/alphatab_verify run verify -- <input.gp> --out-dir <out-dir>`
+
+---
+
+## Repository layout
 
 ```
 TabLens/
 ├── SKILL.md                       # the agent skill (portable, no local paths)
-├── README.md                      # this file (bilingual)
+├── README.md                      # this file (English)
+├── README.zh-CN.md                # 简体中文版
 ├── THIRD_PARTY_NOTICES.md         # attribution & licence details
 ├── LICENSE                        # MIT for this project's own code
 ├── config/                        # example configuration
@@ -267,7 +302,7 @@ TabLens/
 
 ---
 
-## Limitations / 已知限制
+## Limitations
 
 - **Guitar Pro 8 is required for the last mile.** Without it, the CV audit and the alphaTab render
   are your only automatic checks — and alphaTab cannot validate GP8 harmonic pitches.
@@ -279,7 +314,7 @@ TabLens/
 
 ---
 
-## Copyright & licence / 版权与许可
+## Copyright & licence
 
 - **This project's own code** (skill, compiler, validator, CV tools, setup helper, tests) is released
   under the **MIT** licence — see [LICENSE](LICENSE).
@@ -292,7 +327,7 @@ TabLens/
 
 ---
 
-## Contributing / 贡献
+## Contributing
 
 Issues and pull requests are welcome. Please keep in mind:
 
