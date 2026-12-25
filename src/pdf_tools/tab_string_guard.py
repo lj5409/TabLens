@@ -1,3 +1,7 @@
+# Copyright (c) 2026 TabLens contributors
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Deterministic CV TAB-string geometry detector, color-coded guided image generator,
 and per-measure per-string ink-occupancy auditor for fingerstyle guitar scores.
 

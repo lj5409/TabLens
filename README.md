@@ -1,5 +1,7 @@
 # TabLens
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 [English](README.md) | [简体中文](README.zh-CN.md)
 
 **TabLens: An AI Agent skill that converts guitar tab images and PDFs into Guitar Pro files.**
@@ -189,7 +191,7 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 ## Third-party projects & licences
 
-This repository contains **our own** code (MIT, see [LICENSE](LICENSE)). It builds on the following
+This repository contains **our own** code (MITNC-1.1, see [LICENSE](LICENSE)). It builds on the following
 third-party projects, which stay under their own licences and are **not** vendored here:
 
 | Project | Role | Licence |
@@ -283,7 +285,7 @@ TabLens/
 ├── README.md                      # this file (English)
 ├── README.zh-CN.md                # 简体中文版
 ├── THIRD_PARTY_NOTICES.md         # attribution & licence details
-├── LICENSE                        # MIT for this project's own code
+├── LICENSE                        # MITNC-1.1 for this project's own code
 ├── config/                        # example configuration
 ├── src/
 │   ├── gp_builder/                # score schema, validator, native .gp compiler
@@ -316,8 +318,13 @@ TabLens/
 
 ## Copyright & licence
 
+- Copyright (c) 2026 TabLens contributors.
 - **This project's own code** (skill, compiler, validator, CV tools, setup helper, tests) is released
-  under the **MIT** licence — see [LICENSE](LICENSE).
+  under **MITNC-1.1** (MIT + No Capture, SPDX `LicenseRef-MITNC-1.1`; source-available, not OSI
+  open source) — see [LICENSE](LICENSE) and the upstream text at
+  <https://github.com/the-shop/mitnc>. `NC` means No Capture, **not** NonCommercial: commercial
+  use, forks and resale are free for everyone except an Excluded Party as defined in the licence,
+  and all text-and-data-mining rights are reserved (EU 2019/790 Art. 4(3)).
 - **Third-party components keep their own licences** — see
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - **Source material is the user's responsibility.** TabLens processes *your* scans; do not

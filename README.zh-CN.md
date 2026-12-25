@@ -1,5 +1,7 @@
 # TabLens
 
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
 [English](README.md) | [简体中文](README.zh-CN.md)
 
 **TabLens：基于视觉 AI 的吉他谱（图片/PDF）转 Guitar Pro 自动化 Skill。**
@@ -170,7 +172,7 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 
 ## 第三方项目与许可
 
-本仓库包含**我们自有**的代码（MIT，见 [LICENSE](LICENSE)）。它构建于以下第三方项目之上，
+本仓库包含**我们自有**的代码（MITNC-1.1，见 [LICENSE](LICENSE)）。它构建于以下第三方项目之上，
 它们仍遵循各自许可，不随本仓库收录：
 
 | 项目 | 作用 | 许可 |
@@ -260,7 +262,7 @@ TabLens/
 ├── README.md                      # 英文版
 ├── README.zh-CN.md                # 本文件（简体中文版）
 ├── THIRD_PARTY_NOTICES.md         # 署名与许可细节
-├── LICENSE                        # 本项目自有代码的 MIT 许可
+├── LICENSE                        # 本项目自有代码的 MITNC-1.1 许可
 ├── config/                        # 示例配置
 ├── src/
 │   ├── gp_builder/                # 曲谱 schema、校验器、原生 .gp 编译器
@@ -292,8 +294,13 @@ TabLens/
 
 ## 版权与许可
 
+- 版权所有 © 2026 TabLens contributors。
 - **本项目自有代码**（技能、编译器、校验器、CV 工具、配置助手、测试）以
-  **MIT** 许可发布——见 [LICENSE](LICENSE)。
+  **MITNC-1.1**（MIT + No Capture，SPDX 标识 `LicenseRef-MITNC-1.1`；源码可用，非 OSI 开源）
+  发布——见 [LICENSE](LICENSE) 与上游原文 <https://github.com/the-shop/mitnc>。
+  `NC` 指 No Capture（禁止捕获），**不是** NonCommercial（非商业）：除许可中定义的
+  Excluded Party 外，任何人均可免费商用、fork 与转售；文本与数据挖掘权利全部保留
+  （EU 2019/790 第 4(3) 条）。
 - **第三方组件保持各自许可**——见
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **源材料由使用者负责。** TabLens 处理*你的*扫描件；不要再分发有版权的六线谱书或据此生成的 `.gp` 文件。

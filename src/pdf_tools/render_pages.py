@@ -1,3 +1,7 @@
+# Copyright (c) 2026 TabLens contributors
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Render PDF pages cleanly to lossless PNG at target or native-matched DPI."""
 
 from __future__ import annotations

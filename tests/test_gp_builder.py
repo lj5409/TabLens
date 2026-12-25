@@ -1,3 +1,7 @@
+# Copyright (c) 2026 TabLens contributors
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Unit tests for src.gp_builder (Python 3.14 standard library unittest)."""
 
 from __future__ import annotations

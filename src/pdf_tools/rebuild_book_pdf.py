@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright (c) 2026 TabLens contributors
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Rebuild a pure-vector HD Guitar Pro PDF edition of a scanned songbook.
 
 Preserves front/back matter and photo pages verbatim from the original PDF,

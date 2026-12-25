@@ -5,6 +5,16 @@ components listed below; none of them are vendored into this repository.
 
 TabLens（本仓库）只包含自有代码，以下第三方组件均为**依赖引用**，未随仓库分发。
 
+TabLens's own code — Copyright (c) 2026 TabLens contributors — is licensed under
+**MITNC-1.1** (`LicenseRef-MITNC-1.1`; see [LICENSE](LICENSE) and
+https://github.com/the-shop/mitnc). The third-party components below keep their
+own licences; MITNC-1.1 applies only to TabLens's own work and never strips
+upstream notices.
+
+TabLens 自有代码——版权所有 © 2026 TabLens contributors——以 **MITNC-1.1** 发布
+（见 [LICENSE](LICENSE) 与 https://github.com/the-shop/mitnc）。以下第三方组件
+保持各自许可；MITNC-1.1 仅适用于 TabLens 自有代码，不替代任何上游声明。
+
 ---
 
 ## Runtime dependencies / 运行时依赖

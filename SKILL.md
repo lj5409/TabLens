@@ -3,6 +3,11 @@ name: tablens
 description: Use when converting guitar tablature scans, tab images or tab PDFs into native Guitar Pro 8 (.gp) files, rebuilding pure-vector HD PDF editions of scanned tab books, extracting book tracklists/tunings, or visually auditing generated Guitar Pro scores against source scans.
 ---
 
+<!--
+Copyright (c) 2026 TabLens contributors
+SPDX-License-Identifier: LicenseRef-MITNC-1.1
+Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+-->
 # TabLens — Guitar Tab → Guitar Pro 8
 
 End-to-end, mechanically verified workflow for turning scanned / photographed guitar tablature

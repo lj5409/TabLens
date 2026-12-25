@@ -1,3 +1,7 @@
+# Copyright (c) 2026 TabLens contributors
+# SPDX-License-Identifier: LicenseRef-MITNC-1.1
+# Rights-Reserved: TDM reserved under EU 2019/790 Art. 4(3), subject to LICENSE
+
 """Detect guitar grand-staff systems on score pages and slice them into generously padded PNGs.
 
 Designed for fingerstyle guitar scores (5-line treble staff paired with 6-line TAB staff),
