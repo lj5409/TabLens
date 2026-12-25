@@ -24,6 +24,163 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
+try:
+    import pymupdf  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - optional when slicing PNG-only
+    pymupdf = None
+
+
+def _parse_margin_frac(
+    margin_frac: tuple[float, float] | list[float] | float | str | None,
+) -> tuple[float, float] | None:
+    """Parse margin_frac specification into (left_frac, right_frac) in (0..0.45, 0.55..1.0)."""
+    if margin_frac is None:
+        return None
+    if isinstance(margin_frac, (int, float)):
+        v = float(margin_frac)
+        if not (0.0 <= v < 0.45):
+            raise ValueError(f"margin_frac scalar must be in [0, 0.45), got {v}")
+        return (v, 1.0 - v)
+    if isinstance(margin_frac, str):
+        parts = [p.strip() for p in margin_frac.split(",") if p.strip()]
+        if len(parts) == 1:
+            return _parse_margin_frac(float(parts[0]))
+        if len(parts) == 2:
+            ml, mr = float(parts[0]), float(parts[1])
+            if not (0.0 <= ml < mr <= 1.0):
+                raise ValueError(f"Invalid margin_frac range: {margin_frac!r}")
+            return (ml, mr)
+        raise ValueError(f"Invalid margin_frac string: {margin_frac!r}")
+    if isinstance(margin_frac, (tuple, list)) and len(margin_frac) == 2:
+        ml, mr = float(margin_frac[0]), float(margin_frac[1])
+        if not (0.0 <= ml < mr <= 1.0):
+            raise ValueError(f"Invalid margin_frac tuple: {margin_frac!r}")
+        return (ml, mr)
+    raise ValueError(f"Unsupported margin_frac: {margin_frac!r}")
+
+
+def _is_clean_digital_page(gray: np.ndarray) -> bool:
+    """Detect clean digital/vector rendered pages (white outer 2% margins, no spiral punch holes)."""
+    h, w = gray.shape
+    strip_w = max(4, int(round(w * 0.02)))
+    left_dark = float((gray[:, :strip_w] < 180).mean())
+    right_dark = float((gray[:, w - strip_w :] < 180).mean())
+    return left_dark < 0.004 and right_dark < 0.004
+
+
+def detect_vector_staff_bands(
+    pdf_path: str | Path,
+    pdf_page: int,
+    image_width: int,
+    image_height: int,
+) -> list[StaffBand]:
+    """Extract exact 5-line treble and 6-line TAB staves from PDF vector drawings via PyMuPDF."""
+    if pymupdf is None:
+        return []
+    pdf_p = Path(pdf_path)
+    if not pdf_p.is_file() or pdf_page < 1:
+        return []
+
+    doc = pymupdf.open(str(pdf_p))
+    try:
+        if pdf_page > len(doc):
+            return []
+        page = doc[pdf_page - 1]
+        page_w = float(page.rect.width)
+        page_h = float(page.rect.height)
+        if page_w <= 0 or page_h <= 0:
+            return []
+        scale_x = image_width / page_w
+        scale_y = image_height / page_h
+        # Allow short 1-bar final systems (>= 18% page width) while filtering out tiny beams/ledgers
+        min_line_w = page_w * 0.18
+
+        hlines: list[tuple[float, float, float]] = []  # (y_pt, x0_pt, x1_pt)
+        for d in page.get_drawings():
+            r = d.get("rect")
+            if r is not None and r.width >= min_line_w and r.height <= 2.5:
+                hlines.append((0.5 * (r.y0 + r.y1), float(r.x0), float(r.x1)))
+            else:
+                for item in d.get("items", []):
+                    if item[0] == "l":
+                        p1, p2 = item[1], item[2]
+                        if abs(p1.y - p2.y) <= 0.5 and abs(p2.x - p1.x) >= min_line_w:
+                            hlines.append(
+                                (0.5 * (p1.y + p2.y), min(float(p1.x), float(p2.x)), max(float(p1.x), float(p2.x)))
+                            )
+                    elif item[0] == "re":
+                        rr = item[1]
+                        if rr.width >= min_line_w and rr.height <= 2.5:
+                            hlines.append((0.5 * (rr.y0 + rr.y1), float(rr.x0), float(rr.x1)))
+    finally:
+        doc.close()
+
+    if not hlines:
+        return []
+
+    # Deduplicate nearly identical y coordinates (within 0.9 pt)
+    hlines.sort(key=lambda t: t[0])
+    merged: list[list[float]] = []
+    for y, x0, x1 in hlines:
+        if merged and abs(y - merged[-1][0]) <= 0.9:
+            merged[-1][1] = min(merged[-1][1], x0)
+            merged[-1][2] = max(merged[-1][2], x1)
+        else:
+            merged.append([y, x0, x1])
+
+    # Group consecutive lines of matching span and uniform spacing into 5/6-line staves
+    staves: list[StaffBand] = []
+    i = 0
+    n = len(merged)
+    while i < n:
+        grp = [merged[i]]
+        j = i + 1
+        ref_sp: float | None = None
+        while j < n:
+            dy = merged[j][0] - grp[-1][0]
+            if dy < 2.2:
+                j += 1
+                continue
+            p_x0, p_x1 = grp[-1][1], grp[-1][2]
+            c_x0, c_x1 = merged[j][1], merged[j][2]
+            p_span = max(1.0, p_x1 - p_x0)
+            c_span = max(1.0, c_x1 - c_x0)
+            overlap = min(p_x1, c_x1) - max(p_x0, c_x0)
+            if overlap < 0.65 * max(p_span, c_span):
+                break
+            if ref_sp is None:
+                if dy > 16.0:
+                    break
+                ref_sp = dy
+                grp.append(merged[j])
+                j += 1
+            else:
+                if abs(dy - ref_sp) <= max(0.8, ref_sp * 0.14):
+                    grp.append(merged[j])
+                    j += 1
+                else:
+                    break
+        if len(grp) in (5, 6) and ref_sp is not None:
+            ys_px = [int(round(g[0] * scale_y)) for g in grp]
+            x0_px = int(round(min(g[1] for g in grp) * scale_x))
+            x1_px = int(round(max(g[2] for g in grp) * scale_x))
+            staves.append(
+                StaffBand(
+                    y_top=ys_px[0],
+                    y_bot=ys_px[-1],
+                    x_left=x0_px,
+                    x_right=x1_px,
+                    line_ys=ys_px,
+                    line_count=len(grp),
+                    avg_spacing=float(np.mean(np.diff(ys_px))),
+                )
+            )
+            i = j
+        else:
+            i += 1
+
+    return staves
+
 
 @dataclass
 class StaffBand:
@@ -177,14 +334,24 @@ def _keep_horizontal_runs(ink: np.ndarray, min_run_len: int) -> np.ndarray:
     return dilated & ink
 
 
-def detect_staff_bands(gray: np.ndarray) -> tuple[list[StaffBand], float]:
+def detect_staff_bands(
+    gray: np.ndarray,
+    margin_frac: tuple[float, float] | float | str | None = None,
+) -> tuple[list[StaffBand], float]:
     """Detect individual 5-line and 6-line staves on a grayscale score page.
 
     Returns (staves, skew_degrees).
     """
     h, w = gray.shape
-    margin_l = int(w * 0.09)
-    margin_r = int(w * 0.92)
+    parsed_mf = _parse_margin_frac(margin_frac)
+    if parsed_mf is not None:
+        ml_frac, mr_frac = parsed_mf
+    elif _is_clean_digital_page(gray):
+        ml_frac, mr_frac = 0.02, 0.98
+    else:
+        ml_frac, mr_frac = 0.09, 0.92
+    margin_l = int(w * ml_frac)
+    margin_r = int(w * mr_frac)
     interior = gray[:, margin_l:margin_r]
     ink_raw = interior < 190
 
@@ -223,7 +390,9 @@ def detect_staff_bands(gray: np.ndarray) -> tuple[list[StaffBand], float]:
     if not line_candidates:
         return [], skew_deg
 
-    # Group consecutive staff lines into staves based on uniform vertical spacing.
+    # Group consecutive staff lines into staves based on uniform vertical spacing and matching width.
+    # Requiring each line in a staff to match >=65% of the group's staff width prevents dense treble
+    # beams/ledgers from inflating a 5-line treble staff into 6-7 lines.
     min_sp = max(6, int(round(h * 0.0035)))
     max_sp = max(25, int(round(h * 0.016)))
 
@@ -241,8 +410,18 @@ def detect_staff_bands(gray: np.ndarray) -> tuple[list[StaffBand], float]:
                 continue
             prev_x0, prev_x1 = group[-1][1], group[-1][2]
             cur_x0, cur_x1 = line_candidates[j][1], line_candidates[j][2]
+            prev_span = max(1, prev_x1 - prev_x0)
+            cur_span = max(1, cur_x1 - cur_x0)
+            max_grp_span = max(max(1, g[2] - g[1]) for g in group)
             overlap = min(prev_x1, cur_x1) - max(prev_x0, cur_x0)
             if overlap < min_span * 0.55:
+                break
+            # Reject narrow beams/ledger clusters (< 65% of full staff width)
+            if min(cur_span, prev_span) < 0.65 * max(cur_span, prev_span, max_grp_span):
+                if dy <= max_sp * 1.35:
+                    # Skip the short beam row without breaking a valid staff continuation
+                    j += 1
+                    continue
                 break
 
             if ref_spacing is None:
@@ -269,6 +448,16 @@ def detect_staff_bands(gray: np.ndarray) -> tuple[list[StaffBand], float]:
 
         # Compute effective line span in multiples of ref_spacing
         if len(group) >= 4 and ref_spacing is not None:
+            # Trim outer spurious beam lines if a 6-7 line group has narrower top/bottom edge lines
+            while len(group) > 5:
+                spans = [g[2] - g[1] for g in group]
+                med_span = float(np.median(spans))
+                if spans[0] < 0.85 * med_span and spans[0] <= spans[-1]:
+                    group = group[1:]
+                elif spans[-1] < 0.85 * med_span:
+                    group = group[:-1]
+                else:
+                    break
             ys = [g[0] for g in group]
             total_span = ys[-1] - ys[0]
             est_line_count = int(round(total_span / ref_spacing)) + 1
@@ -295,11 +484,42 @@ def detect_staff_bands(gray: np.ndarray) -> tuple[list[StaffBand], float]:
     return staves, skew_deg
 
 
+def _trim_inflated_treble_band(treble: StaffBand) -> StaffBand:
+    """If dense beams inflated a treble staff to 6-7 lines, trim outer lines back to 5 lines."""
+    if treble.line_count <= 5 or len(treble.line_ys) <= 5:
+        return treble
+    # Keep the 5 consecutive lines with minimal spacing variance (preferring middle 5 for 7 lines,
+    # or lower/upper 5 with tightest spacing for 6 lines)
+    ys = treble.line_ys
+    best_slice = ys[:5]
+    best_var = float("inf")
+    for start in range(len(ys) - 5 + 1):
+        cand = ys[start : start + 5]
+        var = float(np.var(np.diff(cand)))
+        if var < best_var - 1e-6:
+            best_var = var
+            best_slice = cand
+    sp = float(np.mean(np.diff(best_slice))) if len(best_slice) >= 2 else treble.avg_spacing
+    return StaffBand(
+        y_top=best_slice[0],
+        y_bot=best_slice[-1],
+        x_left=treble.x_left,
+        x_right=treble.x_right,
+        line_ys=list(best_slice),
+        line_count=5,
+        avg_spacing=sp,
+    )
+
+
 def pair_grand_staves(staves: list[StaffBand], page_height: int) -> list[tuple[StaffBand, StaffBand | None]]:
-    """Pair each standard treble staff with the TAB staff directly beneath it."""
+    """Pair each standard treble staff with the TAB staff directly beneath it.
+
+    Resists dense treble beams that inflate treble line_count to 6-7 by checking spacing
+    ratio (TAB spacing is typically 1.25x-1.85x treble spacing) in addition to 5+6 counts.
+    """
     systems: list[tuple[StaffBand, StaffBand | None]] = []
     # Internal treble-to-TAB gap is typically 4-7% of page height; inter-system gap is >= 11%.
-    max_pair_gap = int(round(page_height * 0.088))
+    max_pair_gap = int(round(page_height * 0.095))
     i = 0
     while i < len(staves):
         cur = staves[i]
@@ -308,12 +528,14 @@ def pair_grand_staves(staves: list[StaffBand], page_height: int) -> list[tuple[S
             gap = nxt.y_top - cur.y_bot
             x_overlap = min(cur.x_right, nxt.x_right) - max(cur.x_left, nxt.x_left)
             min_w = min(cur.x_right - cur.x_left, nxt.x_right - nxt.x_left)
+            sp_ratio = nxt.avg_spacing / max(cur.avg_spacing, 1.0)
             looks_like_treble_tab = (
                 (cur.line_count == 5 and nxt.line_count == 6)
-                or (nxt.avg_spacing >= cur.avg_spacing * 1.15 and cur.line_count <= 5 and nxt.line_count >= 5)
+                or (1.15 <= sp_ratio <= 2.15 and 4 <= cur.line_count <= 7 and 5 <= nxt.line_count <= 6)
             )
             if 0 < gap <= max_pair_gap and x_overlap > min_w * 0.65 and looks_like_treble_tab:
-                systems.append((cur, nxt))
+                paired_treble = _trim_inflated_treble_band(cur) if cur.line_count > 5 else cur
+                systems.append((paired_treble, nxt))
                 i += 2
                 continue
         systems.append((cur, None))
@@ -324,13 +546,22 @@ def pair_grand_staves(staves: list[StaffBand], page_height: int) -> list[tuple[S
 def _find_whitespace_split(
     ink_region: np.ndarray, y_start: int, y_end: int, min_row_ink: int = 3
 ) -> int:
-    """Find the center of the widest clean whitespace band in [y_start, y_end)."""
+    """Find the first clean whitespace band below the upper TAB staff in [y_start, y_end).
+
+    Because fingerstyle guitar scores place headings (CV/CII/renforcer/tempo) ABOVE the
+    treble staff and almost nothing below TAB, cutting inside the first >=10px clean white
+    band below the upper TAB staff prevents headings from bleeding into the upper system.
+    """
     if y_end <= y_start:
         return y_start
     sub = ink_region[y_start:y_end, :]
     row_sum = sub.sum(axis=1)
     is_white = row_sum <= min_row_ink
     white_runs = _find_runs_1d(is_white)
+    good_runs = [r for r in white_runs if (r[1] - r[0] + 1) >= 10]
+    if good_runs:
+        first = good_runs[0]
+        return y_start + min((first[0] + first[1]) // 2, first[0] + 18)
     if white_runs:
         best = max(
             white_runs,
@@ -385,8 +616,15 @@ def slice_page_systems(
     pdf_page: int | None = None,
     printed_page: int | None = None,
     file_prefix: str = "sys_",
+    pdf_path: str | Path | None = None,
+    margin_frac: tuple[float, float] | float | str | None = None,
 ) -> list[SystemCrop]:
-    """Detect and crop all grand-staff systems on a single page image."""
+    """Detect and crop all grand-staff systems on a single page image.
+
+    Supports vector PDF auto-detection via PyMuPDF ``page.get_drawings()`` when ``pdf_path``
+    and ``pdf_page`` are supplied, plus optional ``margin_frac`` override (and automatic
+    wide margins on clean digital renders so vector scores are never clipped).
+    """
     image_path = Path(image_path)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -395,17 +633,45 @@ def slice_page_systems(
     gray = np.asarray(img.convert("L"))
     h, w = gray.shape
 
-    staves, skew_deg = detect_staff_bands(gray)
+    used_vector = False
+    staves: list[StaffBand] = []
+    skew_deg = 0.0
+    if pdf_path is not None and pdf_page is not None:
+        vec_staves = detect_vector_staff_bands(pdf_path, pdf_page, w, h)
+        if len(vec_staves) >= 2:
+            staves = vec_staves
+            skew_deg = 0.0
+            used_vector = True
+
+    if not staves:
+        staves, skew_deg = detect_staff_bands(gray, margin_frac=margin_frac)
+
     systems = pair_grand_staves(staves, page_height=h)
     if not systems:
         return []
 
-    margin_l = int(w * 0.095)
-    margin_r = int(w * 0.915)
-    ink_interior = gray[:, margin_l:margin_r] < 200
+    parsed_mf = _parse_margin_frac(margin_frac)
+    if parsed_mf is not None:
+        ml_frac, mr_frac = parsed_mf
+    elif used_vector or (abs(skew_deg) <= 0.15 and _is_clean_digital_page(gray)):
+        ml_frac, mr_frac = 0.02, 0.98
+    else:
+        ml_frac, mr_frac = 0.095, 0.915
 
-    min_staff_x0 = min(s[0].x_left for s in systems)
-    max_staff_x1 = max(s[0].x_right for s in systems)
+    margin_l = int(w * ml_frac)
+    margin_r = int(w * mr_frac)
+    ink_interior = gray[:, margin_l:margin_r] < 200
+    # Exclude outer 10% bracket columns when finding inter-system horizontal splits
+    split_l = max(margin_l, int(w * 0.10))
+    split_r = min(margin_r, int(w * 0.90))
+    ink_split = gray[:, split_l:split_r] < 200 if split_r > split_l + 20 else ink_interior
+
+    min_staff_x0 = min(
+        min(s[0].x_left, s[1].x_left if s[1] is not None else s[0].x_left) for s in systems
+    )
+    max_staff_x1 = max(
+        max(s[0].x_right, s[1].x_right if s[1] is not None else s[0].x_right) for s in systems
+    )
 
     pad_x_left = max(80, int(round(w * 0.045)))
     pad_x_right = max(80, int(round(w * 0.045)))
@@ -415,7 +681,7 @@ def slice_page_systems(
     for idx in range(len(systems) - 1):
         upper_bot = systems[idx][1].y_bot if systems[idx][1] is not None else systems[idx][0].y_bot
         lower_top = systems[idx + 1][0].y_top
-        split_y = _find_whitespace_split(ink_interior, upper_bot + 10, lower_top - 10)
+        split_y = _find_whitespace_split(ink_split, upper_bot + 14, lower_top - 10, min_row_ink=2)
         inter_splits.append(split_y)
 
     crops: list[SystemCrop] = []
@@ -424,6 +690,8 @@ def slice_page_systems(
     for idx, (treble, tab) in enumerate(systems):
         sys_top_line = treble.y_top
         sys_bot_line = tab.y_bot if tab is not None else treble.y_bot
+        sys_x_left = min(treble.x_left, tab.x_left) if tab is not None else treble.x_left
+        sys_x_right = max(treble.x_right, tab.x_right) if tab is not None else treble.x_right
 
         if idx == 0:
             y0 = _scan_outward_for_annotations(
@@ -438,7 +706,7 @@ def slice_page_systems(
             min_headroom = int(round(h * 0.055))
             y0 = min(y0, max(0, sys_top_line - min_headroom))
         else:
-            y0 = max(0, inter_splits[idx - 1] - int(round(extra_v_pad * 0.35)))
+            y0 = max(0, inter_splits[idx - 1] - 4)
 
         if idx == len(systems) - 1:
             max_down_reach = min(int(round(h * 0.095)), max(0, int(h * 0.875) - sys_bot_line))
@@ -454,7 +722,7 @@ def slice_page_systems(
             min_footroom = int(round(h * 0.035))
             y1 = max(y1, min(h - 1, sys_bot_line + min_footroom))
         else:
-            y1 = min(h - 1, inter_splits[idx] + int(round(extra_v_pad * 0.35)))
+            y1 = min(h - 1, inter_splits[idx] + 4)
 
         band_ink = gray[y0 : y1 + 1, margin_l:margin_r] < 200
         col_sums = band_ink.sum(axis=0)
@@ -463,14 +731,17 @@ def slice_page_systems(
             content_x0 = int(ink_cols[0]) + margin_l
             content_x1 = int(ink_cols[-1]) + margin_l
         else:
-            content_x0 = treble.x_left
-            content_x1 = treble.x_right
+            content_x0 = sys_x_left
+            content_x1 = sys_x_right
 
-        x0 = max(margin_l, min(treble.x_left, content_x0, min_staff_x0) - pad_x_left)
-        if (treble.x_right - treble.x_left) >= 0.75 * (max_staff_x1 - min_staff_x0):
-            x1 = min(margin_r, max(treble.x_right, content_x1, max_staff_x1) + pad_x_right)
+        # Never clip inward past detected staff extents
+        crop_floor_l = min(margin_l, max(0, sys_x_left - pad_x_left))
+        crop_ceil_r = max(margin_r, min(w, sys_x_right + pad_x_right))
+        x0 = max(crop_floor_l, min(sys_x_left, content_x0, min_staff_x0) - pad_x_left)
+        if (sys_x_right - sys_x_left) >= 0.75 * (max_staff_x1 - min_staff_x0):
+            x1 = min(crop_ceil_r, max(sys_x_right, content_x1, max_staff_x1) + pad_x_right)
         else:
-            x1 = min(margin_r, max(treble.x_right, content_x1) + pad_x_right)
+            x1 = min(crop_ceil_r, max(sys_x_right, content_x1) + pad_x_right)
 
         cropped = img.crop((x0, y0, x1, y1))
         page_tag = (
@@ -496,7 +767,7 @@ def slice_page_systems(
                 detected_skew_deg=round(skew_deg, 3),
                 treble_y_range=[int(treble.y_top), int(treble.y_bot)],
                 tab_y_range=[int(tab.y_top), int(tab.y_bot)] if tab is not None else None,
-                staff_x_range=[int(treble.x_left), int(treble.x_right)],
+                staff_x_range=[int(sys_x_left), int(sys_x_right)],
             )
         )
         cur_global += 1
@@ -509,6 +780,8 @@ def slice_song_pages(
     out_dir: str | Path,
     manifest_path: str | Path | None = None,
     song_title: str | None = None,
+    pdf_path: str | Path | None = None,
+    margin_frac: tuple[float, float] | float | str | None = None,
 ) -> dict[str, Any]:
     """Slice all pages of a song sequentially, maintaining multi-page system continuity."""
     out_dir = Path(out_dir)
@@ -531,6 +804,8 @@ def slice_song_pages(
             global_start_index=next_global,
             pdf_page=pdf_page,
             printed_page=printed_page,
+            pdf_path=entry.get("pdf_path", pdf_path),
+            margin_frac=margin_frac,
         )
         all_crops.extend(page_crops)
         per_page_summary.append(
@@ -587,6 +862,16 @@ def main() -> None:
         help="Offset added to pdf_page to compute printed_page (e.g. -1 if pdf page 5 = printed page 4)",
     )
     parser.add_argument("--title", default=None, help="Optional song title stored in manifest")
+    parser.add_argument(
+        "--pdf",
+        default=None,
+        help="Optional source PDF path for vector staff-line auto-detection via PyMuPDF.",
+    )
+    parser.add_argument(
+        "--margin-frac",
+        default=None,
+        help="Optional horizontal margin fraction override: '0.02' or '0.02,0.98'.",
+    )
     args = parser.parse_args()
 
     inp = Path(args.input_dir)
@@ -609,6 +894,8 @@ def main() -> None:
         out_dir=args.out_dir,
         manifest_path=manifest_path,
         song_title=args.title,
+        pdf_path=args.pdf,
+        margin_frac=args.margin_frac,
     )
     print(
         f"Sliced {manifest['total_systems']} systems across {manifest['total_pages']} pages -> {manifest_path.resolve()}"

@@ -511,7 +511,9 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
     cur_key = score.get("key", {"accidentals": 0, "mode": "Major"})
     cur_acc = int(cur_key.get("accidentals", 0))
     cur_mode = str(cur_key.get("mode", "Major"))
-    cur_dynamic = str(score.get("default_dynamic", "MF")).upper()
+    bar_start_dynamic = str(score.get("default_dynamic", "MF")).upper()
+    voice_dynamics: dict[int, str] = {}
+    voice_diverged: set[int] = set()
     cur_triplet_feel = (
         normalize_triplet_feel(score["triplet_feel"])
         if score.get("triplet_feel") is not None
@@ -681,6 +683,17 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
         is_multivoice_bar = len(active_voice_indices) > 1
         bar_voice_ids: list[int] = [-1, -1, -1, -1]
 
+        # Determine bar-entry dynamic without allowing mid-bar changes in voice 0
+        # to leak backwards onto voice 1+ beat 1.
+        v0_beats = voices_map.get(0) or []
+        v0_beat0_dyn = (
+            str(v0_beats[0]["dynamic"]).upper()
+            if v0_beats and v0_beats[0].get("dynamic") is not None
+            else None
+        )
+        bar_entry_dynamic = v0_beat0_dyn if v0_beat0_dyn is not None else bar_start_dynamic
+        bar_end_dynamics: dict[int, str] = {}
+
         for voice_idx in range(4):
             blist = voices_map.get(voice_idx)
             if not blist:
@@ -688,6 +701,17 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
             vid = len(voices_xml)
             bar_voice_ids[voice_idx] = vid
             beat_ids_in_voice: list[int] = []
+
+            if voice_idx == 0:
+                voice_cur_dyn = bar_start_dynamic
+            elif (
+                voice_idx in voice_diverged
+                and v0_beat0_dyn is None
+                and voice_idx in voice_dynamics
+            ):
+                voice_cur_dyn = voice_dynamics[voice_idx]
+            else:
+                voice_cur_dyn = bar_entry_dynamic
 
             for beat_idx, beat in enumerate(blist):
                 bid = len(beats_xml)
@@ -699,9 +723,11 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
                     beat.get("tuplet"),
                 )
 
-                dyn = str(beat.get("dynamic", cur_dynamic)).upper()
                 if "dynamic" in beat and beat["dynamic"] is not None:
-                    cur_dynamic = dyn
+                    dyn = str(beat["dynamic"]).upper()
+                    voice_cur_dyn = dyn
+                else:
+                    dyn = voice_cur_dyn
 
                 # Default stem orientation: multi-voice bar uses Upward for voice 0, Downward for voice 1+
                 explicit_stem = beat.get("stem")
@@ -993,6 +1019,24 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
                 f"<Beats>{' '.join(str(b) for b in beat_ids_in_voice)}</Beats>\n"
                 "</Voice>"
             )
+            bar_end_dynamics[voice_idx] = voice_cur_dyn
+            voice_dynamics[voice_idx] = voice_cur_dyn
+
+        primary_voice = 0 if 0 in bar_end_dynamics else (active_voice_indices[0] if active_voice_indices else None)
+        if primary_voice is not None:
+            next_bar_dyn = bar_end_dynamics[primary_voice]
+            if next_bar_dyn != bar_start_dynamic:
+                # Primary voice changed dynamic -> resync non-explicitly-diverged voices next bar
+                voice_diverged.clear()
+            for vi, vd in bar_end_dynamics.items():
+                if vi != primary_voice:
+                    if vd != next_bar_dyn and any(
+                        bt.get("dynamic") is not None for bt in (voices_map.get(vi) or [])
+                    ):
+                        voice_diverged.add(vi)
+                    elif vd == next_bar_dyn:
+                        voice_diverged.discard(vi)
+            bar_start_dynamic = next_bar_dyn
 
         bars_xml.append(
             f'<Bar id="{bar_idx}">\n'
@@ -1022,7 +1066,7 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
         _tag_cdata("Artist", str(meta.get("artist", ""))),
         _tag_cdata("Album", str(meta.get("album", ""))),
         _tag_cdata("Words", str(meta.get("words", ""))),
-        _tag_cdata("Music", str(meta.get("music", ""))),
+        _tag_cdata("Music", str(meta.get("music") or meta.get("composer") or "")),
         _tag_cdata("WordsAndMusic", str(meta.get("words_and_music", ""))),
         _tag_cdata("Copyright", str(meta.get("copyright", ""))),
         _tag_cdata("Tabber", str(meta.get("tabber", ""))),

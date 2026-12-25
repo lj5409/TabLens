@@ -58,28 +58,46 @@ lives in **your own config file**, never in the repository. See "0. First Run" b
 
 ## Golden Rules (non-negotiable quality gates)
 
-1. **Vision model quality gate (never downgrade for TAB reading)**
-   - Never use a low-precision / medium-effort vision model for 6-line TAB transcription or visual diffing.
-   - Reference benchmark (752 bars, *Crayons*): a medium-effort Gemini model suffered a **9.39 %**
-     TAB string-row shift rate (40/426 bars shifted ±1 string, dozens of dropped inner notes and
-     rhythm errors) versus **0.31 %** (1/326 bars) for a flagship high-precision model — ~**30× worse** —
-     and when the weaker model performed the visual self-diff it repeatedly failed to notice its own
-     ±1 line vertical offset.
-   - Use the **highest-precision vision model available to you** (reference implementation:
-     `Gemini Neon`; `MiniMax M3.1 Flash` was independently validated and produced a note-for-note
-     identical result on a 94-bar score). The model is *not* the safety net — gates 2 and 3 are.
+1. **Vision model quality gate (never downgrade for production TAB reading)**
+   - Never use a low-precision / medium-effort vision model for production 6-line TAB transcription
+     or visual diffing.
+   - **Empirical multi-album benchmark evidence**:
+     - *Crayons* (752 bars, monochrome scans): a medium-effort Gemini model suffered a **9.39 %**
+       TAB string-row shift rate (40/426 bars shifted ±1 string) vs **0.31 %** (1/326 bars) for a
+       flagship high-precision model (~**30× worse**), and missed its own vertical offsets during
+       self-diffing.
+     - *Intuite* (102 aligned bars, 2 DADGAD multi-voice songs): 6-color guided crops cut
+       `Gemini Helium (Low)` string shift ~**49×** (from `9.39 %` down to **`0.19 %`**,
+       `96.52 %` bar-multiset F1), yet polyphonic rhythm shifts stayed high (**`14.61 %`**,
+       `78.99 %` raw / `81.94 %` vs PDF Exact Attack F1) versus `Gemini Neon` (**`94.06 %` raw /
+       `100.00 %` PDF-verified, `0.00 %` shift**).
+     - *Like A Star* (31 bars, percussive/strum/tapping/AH Low-C fingerstyle): adding `bars-guide`
+       + `grid_shorthand` + `audit_feedback` lifted `Gemini Helium (Low)` by **`+11.81 pp`**
+       (`67.49 % → 79.30 %` raw; `68.23 % → 80.17 %` dedup-ref; `-41.7 %` rhythm shifts), while
+       `Gemini Neon` reached **`98.09 %` raw / `99.18 %` dedup-ref (`0.00 %` shift)**.
+   - Use the **highest-precision flagship vision model available to you** for production scores
+     (reference: `Gemini Neon`). The model is *not* the safety net — gates 2 and 3 are.
 
-2. **Color-coded string-guided crops + deterministic CV string audit (mandatory)**
+2. **Color-coded guided crops (`guide` + `bars-guide`) + deterministic CV audit + self-repair loop (mandatory)**
    - Never read a dense 6-line TAB from raw monochrome crops.
-   - Stage 1 always runs `src/pdf_tools/tab_string_guard.py guide` to produce skew-compensated
-     **color-coded `1–6` guided system PNGs** (`systems_guided/sys_NNN_guided.png`:
-     Red=1, Orange=2, Green=3, Cyan=4, Blue=5, Purple=6, bold `1–6` labels on both margins and
-     internal barlines + bar-number headers). Transcribe and diff against *these*.
-   - Stage 3 and Stage 4 always run `tab_string_guard.py audit` (or `audit-album`) and require
-     **`0 HIGH / 0 MEDIUM / 0 SHIFT`** before Stage 5.
-   - Known false-positive sources (judge them by eye, do not "fix" them):
-     diamond-shaped artificial-harmonic note heads, and narrow digits (`1`, `4`, `7`) lost by the
-     blob detector at low source resolution.
+   - Stage 1 runs both `src/pdf_tools/tab_string_guard.py guide` (color-coded `1–6` system PNGs with
+     top white header strip and `display_bar_start` support for `m.0 (#1)` anacrusis numbering) and
+     `tab_string_guard.py bars-guide` (1.5× zoomed single-bar alignment PNGs with vertical
+     TAB-to-treble blue lines and auto-expanded right-edge annotation padding).
+   - Stage 3 and Stage 4 run `tab_string_guard.py audit` (per-string occupancy + blob-count with
+     artificial-harmonic double-blob exemption & brush-arrow stem/arrowhead masking + onset-cluster
+     alignment) and `src/pdf_tools/audit_feedback.py` to generate a focused failing-bar repair
+     checklist (`repair_feedback.md`), requiring **`0 HIGH / 0 MEDIUM / 0 SHIFT`** before Stage 5
+     (or a visually verified engraving-quirk note for any residual edge case).
+   - **HARD ANTI-CV-GAMING RULE (STRICTLY FORBIDDEN)**:
+     - **`tab_string_guard.py` is strictly an independent blind auditor, NEVER a transcription
+       input.** Do NOT call internal blob-detector functions (such as `detect_measure_string_blobs`)
+       to harvest note crops/coordinates as your reading source.
+     - **Never guess rhythm via x-coordinate DP / linear pixel fitting** instead of reading the
+       treble staff's stems, beams, flags, rests, dots and tuplets directly.
+     - **Never game CV flags** by inserting fake/dangling `/l` or `/s` slides, splitting artificial
+       harmonic pairs (`0 <12>` / `4 <16>`) into two ordinary notes, or omitting un-detected notes
+       (such as `X` dead notes) to force a green audit report.
 
 3. **Ground truth is real Guitar Pro 8, never alphaTab alone**
    - `alphaTab` computes harmonic staff pitches from `stringTuning + HarmonicFret` and ignores
@@ -104,10 +122,12 @@ lives in **your own config file**, never in the repository. See "0. First Run" b
 
 | Component | Path (relative to `<toolchain_root>`) | Purpose |
 |---|---|---|
-| PDF inspection & system slicer | `src/pdf_tools/` (`inspect_pdf.py`, `render_pages.py`, `slice_systems.py`) | Native-DPI PNG rendering, skew-compensated grand-staff + TAB system cropping |
-| CV TAB-string guard & guided crops | `src/pdf_tools/tab_string_guard.py` (`guide`, `audit`, `audit-album`) | 6-line TAB geometry, barline detection, color-coded guided PNGs, per-measure per-string ink-occupancy auditor |
+| PDF inspection & system slicer | `src/pdf_tools/` (`inspect_pdf.py`, `render_pages.py`, `slice_systems.py`) | Native-DPI PNG rendering and grand-staff slicing with **vector PDF auto-detection** (`--margin-frac`, beam-resistant pairing, whitespace-band split) |
+| CV TAB-string guard & guided crops | `src/pdf_tools/tab_string_guard.py` (`guide`, `bars-guide`, `audit`, `audit-album`) | 6-line TAB geometry + treble∩TAB barlines, color-coded system guides (`systems_guided/`), 1.5× single-bar alignment crops (`bars_guided/`), occupancy + blob-count (AH-exempt, strum-arrow-safe) + onset-alignment auditing |
+| Targeted self-repair feedback | `src/pdf_tools/audit_feedback.py` | Combines validator errors, voice duration math, cross-voice unisons, CV flags and `bars_guided/bar_NNN.png` links into a concise Markdown repair checklist (`--string-audit`/`--audit-json`, `--bars-guided-dir`/`--bars-dir`, `-o`/`--output`/`--out-md`) |
+| Grid shorthand DSL | `src/gp_builder/grid_shorthand.py` + `GRID_SHORTHAND.md` | Compact 1-line-per-voice event DSL (`convert`, `check`, `from-json`) with exact rational onset/sum checking, cross-voice unison detection, `t`/`>`/`[accent]` modifiers and `ah<offset>` sanity warnings |
 | Pure-vector book PDF rebuilder | `src/pdf_tools/rebuild_book_pdf.py` | Rebuilds a scanned tab book with GP8-exported vector score pages, 1-to-1 page mapping, bookmarks |
-| GP8 validator & compiler | `src/gp_builder/` (stdlib Python only) | Rational rhythm/music validator, native GP8 `.gp` builder, chunk merger (`assemble.py`), `GP8_SCHEMA.md` |
+| GP8 validator & compiler | `src/gp_builder/` (stdlib Python only) | Rational rhythm/music validator (with final-bar `double_bar` warning), native GP8 `.gp` builder (per-voice dynamic isolation, `meta.composer` alias), chunk merger (`assemble.py`), `GP8_SCHEMA.md` |
 | Headless verifier & renderer | `tools/alphatab_verify/verify_render.mjs` | Fast offline `.gp` round-trip check + per-system PNG rendering (Node + `@coderline/alphaTab` + `@resvg/resvg-js`) |
 | Setup / bootstrap helper | `tools/tablens_setup.py` | `init`, `show`, `set`, `bootstrap-template`, `doctor` |
 | Ground-truth desktop app | `<gp8_exe>` (Guitar Pro 8) | Final open check (`--open`), `F4` Check Bar Duration, harmonic/8va ground truth, PDF export |
@@ -124,23 +144,48 @@ lives in **your own config file**, never in the repository. See "0. First Run" b
 3. Render the score pages at native DPI (≥ 300 DPI for vector PDFs) and slice every grand staff
    (standard notation + TAB together) into padded per-system PNGs
    (`work/<Album>/<track_slug>/systems/sys_NNN_pPP_sS.png` + `systems_manifest.json`).
+   `slice_systems.py` automatically detects vector PDFs (widening margins to `2%..98%` when
+   skew ≈ 0°, pairing grand staves robustly against dense treble beams, and splitting on the first
+   clean white band below TAB).
 4. **Visually inspect the crops** for clipped chord names, bar numbers, slurs, H/P/SL/Gliss/bend
-   marks, repeat signs, voltas, footnotes.
-5. **Generate the color-coded `1–6` guided PNGs immediately**:
+   marks, repeat signs, voltas, footnotes. **Explicitly check every row-end barline for section
+   double barlines (`||`)** and record them in `analysis.json` (never set `double_bar: true` on the
+   final bar unless a thin-thin barline is intended). If the piece begins with a pickup printed as
+   `m.0`, set `"display_bar_start": 0` in `analysis.json`.
+5. **Generate the color-coded `1–6` guided system PNGs AND 1.5× single-bar alignment PNGs immediately**:
    ```bash
    python -m src.pdf_tools.tab_string_guard guide \
      --systems-dir work/<Album>/<track_slug>/systems \
      --out-dir work/<Album>/<track_slug>/systems_guided \
      --analysis work/<Album>/<track_slug>/analysis.json
+   python -m src.pdf_tools.tab_string_guard bars-guide \
+     --systems-dir work/<Album>/<track_slug>/systems \
+     --out-dir work/<Album>/<track_slug>/bars_guided \
+     --analysis work/<Album>/<track_slug>/analysis.json \
+     --zoom 1.5
    ```
-   Spot-check 1–2 guided PNGs for pixel-exact alignment and a 100 % barline count match.
+   Spot-check 1–2 guided PNGs and single-bar PNGs for pixel-exact alignment, clean right-edge
+   annotation padding, and a 100 % barline count match.
 6. **Never assume the key signature from the tuning name** — count the printed sharps/flats on the
    treble staff at high resolution (Open D6 can be written in 3 sharps, `Eb Ab C G Bb C` in 4 flats…).
 
 ### Stage 2 — Chunked transcription with dual-channel cross-checking
 - For scores over ~30 bars, split on clean phrase boundaries (prefer zero cross-barline ties,
   ~18–26 bars / 6–9 systems per worker) and transcribe chunks in parallel.
-- Always feed `systems_guided/sys_NNN_guided.png` to the transcription worker.
+- Always feed `systems_guided/sys_NNN_guided.png` and `bars_guided/bar_NNN.png` to the transcription
+  worker.
+- **Authoring with `grid_shorthand.py` (recommended)**: author dense multi-voice chunks in the
+  compact 1-line-per-voice DSL (`src/gp_builder/GRID_SHORTHAND.md`) and convert with
+  `python -m src.gp_builder.grid_shorthand convert <chunk.grid.txt> -o <chunk.json> [--chunk-mode]`.
+  Key reminders:
+  - **Artificial harmonics (`ah<offset>`)**: always pass the **relative overtone offset** (`12`,
+    `7`, `5`), NOT the absolute touch fret (e.g. `1:2ah12` renders as `2 <14>`, `3:4ah12` renders
+    as `4 <16>`, `1:0ah12` renders as `0 <12>`).
+  - **Slides**: write bare `/s` or `/l` without a target fret (`1:2/s` then `1:5` — never `/s5`).
+  - **Tapped & accent**: note-level `t` (`3:2t` → `tapped: true`), `>` (`1:5>` → `accent: true`),
+    or beat attribute `[accent]` / `[>]`.
+  - **Sustained ties**: use `~1:0~` on middle beats of multi-beat or cross-bar tie chains so
+    parenthesized ties `(0)` are never re-plucked as new attacks.
 - Schema & notation rules (full reference: `src/gp_builder/README.md`, `schema.json`, `GP8_SCHEMA.md`):
   - **String numbering**: `1` = top TAB line (thinnest/highest) … `6` = bottom TAB line; the compiler
     maps to GP8's inverted GPIF index automatically.
@@ -212,16 +257,24 @@ discrepancy until zero remain.
 1. Merge chunks: `python -m src.gp_builder.assemble <chunk1> <chunk2> … -o <slug>_full.json`.
 2. `meta.tabber` set from the config; `python -m src.gp_builder validate` → 0 errors, 0 warnings,
    0 cross-voice same-string unisons.
-3. **Deterministic CV string audit (hard gate)**:
+3. **Deterministic CV string audit + targeted self-repair feedback loop (hard gate)**:
    ```bash
    python -m src.pdf_tools.tab_string_guard audit \
      --systems-dir work/<Album>/<track_slug>/systems \
      --score-json work/<Album>/<track_slug>/<slug>_full.json \
      --analysis work/<Album>/<track_slug>/analysis.json \
      --out-json work/<Album>/<track_slug>/string_audit.json
+   python -m src.pdf_tools.audit_feedback \
+     --score-json work/<Album>/<track_slug>/<slug>_full.json \
+     --string-audit work/<Album>/<track_slug>/string_audit.json \
+     --bars-guided-dir work/<Album>/<track_slug>/bars_guided \
+     --analysis work/<Album>/<track_slug>/analysis.json \
+     -o work/<Album>/<track_slug>/repair_feedback.md
    ```
-   Resolve every `HIGH`/`MEDIUM` flag until the report says **`0 HIGH / 0 MEDIUM / 0 SHIFT`**
-   (known false positives are listed in Golden Rule 2 — record the judgement for each one).
+   Inspect `repair_feedback.md` and the linked `bars_guided/bar_NNN.png` crops to resolve every
+   real `HIGH`/`MEDIUM` flag until the report says **`0 HIGH / 0 MEDIUM / 0 SHIFT`** (or every
+   remaining flag is a visually verified engraving quirk — never silence flags with fake `/l` slides
+   or split `AH` digits).
 4. Audit recurring sections (verses, choruses, interludes) so unintended voicing differences are
    harmonized while genuine musical variations stay faithful.
 5. Build the final `.gp` and run the full-score `verify_render.mjs` round-trip check.
@@ -233,8 +286,13 @@ discrepancy until zero remain.
    (`检验完成，全部小节已填满。` in the Chinese UI).
 4. Visually check key signature, capo header, status-bar sounding pitch, the tabber credit,
    arpeggio arrow direction, multi-bar markings (e.g. `CIV` on **both** bars of every span) and
-   every special technique (harmonics, `8va`, slides, grace notes, fermatas).
-5. Close Guitar Pro 8 cleanly; leave no `GuitarPro` process and no temporary export PDF behind.
+   every special technique (harmonics, `8va`, slides, grace notes, fermatas). Note: tied natural
+   harmonics serialized with `<Fret>0</Fret> + <HFret>N</HFret> + <Tie>` render cleanly as `(<N>)`
+   in real GP8 while `alphaTab` displays `(0)` — this is a harmless `alphaTab` display difference.
+5. **PDF export folder reminder**: Guitar Pro 8 remembers the **last export directory**. Always
+   verify/set the full destination path when exporting proof or rebuild PDFs so files do not land
+   in an earlier project's folder.
+6. Close Guitar Pro 8 cleanly; leave no `GuitarPro` process and no temporary export PDF behind.
 
 ### Stage 6 (optional) — Pure-vector HD book PDF rebuild
 When the user wants the scanned score pages replaced by crisp vector GP8 pages while keeping the
@@ -250,10 +308,21 @@ book's exact page count, covers, TOC, photo pages and hybrid insets:
 
 ## Common pitfalls
 
-- **Never use a low-precision vision model for TAB reading** — ~30× higher string-shift rates and
-  blind self-review. Use the best available model *and* keep the mechanical gates.
+- **Never use a low-precision vision model for production TAB reading** — even with 6-color guides
+  (`0.19 %` string shift) and `bars-guide` + `grid_shorthand` (`+11.81 pp` gain), lightweight models
+  still suffer high polyphonic rhythm-shift rates. Use the best available flagship model *and* keep
+  the mechanical gates.
+- **Never use `tab_string_guard` internal blob detectors as transcription input or game CV flags** —
+  never call `detect_measure_string_blobs()` to generate a score, never replace treble-staff
+  stem/beam reading with x-coordinate DP guessing, and never inject fake `/l` slides or split `AH`
+  pairs (`0 <12>`) into two ordinary notes to silence CV warnings.
+- **Never pass an absolute touch fret to `ah<offset>` in `grid_shorthand`** — `ah12` is the
+  relative overtone offset (`4ah12` → `4 <16>`, never `4ah16`).
+- **Never set `"double_bar": true` on the final bar** unless a thin-thin barline is specifically
+  intended (it overrides GP8's automatic final thin-thick barline).
 - **Never trust alphaTab alone for harmonic staff pitches** — it hides GP8 double-offset and
-  enharmonic-spelling bugs; verify harmonics and `8va` in real Guitar Pro 8.
+  enharmonic-spelling bugs (conversely, `alphaTab` showing `(0)` for tied `<Fret>0</Fret>` harmonics
+  is normal — real GP8 renders `(<N>)`); verify harmonics and `8va` in real Guitar Pro 8.
 - **Never store post-harmonic overtone pitches in `Midi`/`ConcertPitch`/`TransposedPitch`** — GP8
   adds the overtone on top of the base pitch.
 - **Never read dense scanned pages without slicing into per-system high-res PNGs + color-coded

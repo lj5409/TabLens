@@ -810,5 +810,88 @@ class TestCompiler(unittest.TestCase):
         self.assertEqual(root_d.findtext("./Score/ScoreSystemsLayout"), "4 3")
 
 
+    def test_cross_voice_dynamic_isolation_and_composer_alias(self) -> None:
+        sc = _minimal_score(
+            meta={"title": "Dyn Test", "composer": "Sample Composer"},
+            default_dynamic="MP",
+            bars=[
+                {
+                    "number": 1,
+                    "voices": {
+                        "0": [
+                            {"duration": "half", "notes": [{"string": 1, "fret": 0}]},
+                            {"duration": "half", "dynamic": "MF", "notes": [{"string": 1, "fret": 2}]},
+                        ],
+                        "1": [
+                            {"duration": "whole", "notes": [{"string": 6, "fret": 0}]},
+                        ],
+                    },
+                },
+                {
+                    "number": 2,
+                    "voices": {
+                        "0": [
+                            {"duration": "whole", "notes": [{"string": 1, "fret": 4}]},
+                        ],
+                        "1": [
+                            {"duration": "half", "notes": [{"string": 6, "fret": 0}]},
+                            {"duration": "half", "dynamic": "P", "notes": [{"string": 5, "fret": 0}]},
+                        ],
+                        "2": [
+                            {"duration": "whole", "notes": [{"string": 3, "fret": 0}]},
+                        ],
+                    },
+                },
+            ],
+        )
+        root = ET.fromstring(compile_gpif(sc))
+        self.assertEqual(root.findtext("./Score/Music"), "Sample Composer")
+
+        beats_by_id = {int(b.attrib["id"]): b.findtext("Dynamic") for b in root.findall("./Beats/Beat")}
+        voices_by_id = {
+            int(v.attrib["id"]): [beats_by_id[int(bid)] for bid in (v.findtext("Beats") or "").split()]
+            for v in root.findall("./Voices/Voice")
+        }
+        bars_xml = root.findall("./Bars/Bar")
+        b1_vids = [int(x) for x in (bars_xml[0].findtext("Voices") or "").split()]
+        b2_vids = [int(x) for x in (bars_xml[1].findtext("Voices") or "").split()]
+
+        self.assertEqual(voices_by_id[b1_vids[0]], ["MP", "MF"])
+        self.assertEqual(voices_by_id[b1_vids[1]], ["MP"])
+        self.assertEqual(voices_by_id[b2_vids[0]], ["MF"])
+        self.assertEqual(voices_by_id[b2_vids[1]], ["MF", "P"])
+        self.assertEqual(voices_by_id[b2_vids[2]], ["MF"])
+
+        sc2 = copy.deepcopy(sc)
+        sc2["meta"]["music"] = "Explicit Music"
+        root2 = ET.fromstring(compile_gpif(sc2))
+        self.assertEqual(root2.findtext("./Score/Music"), "Explicit Music")
+
+    def test_final_bar_double_bar_warning(self) -> None:
+        sc = _minimal_score(
+            bars=[
+                {
+                    "number": 1,
+                    "double_bar": True,
+                    "voices": {"0": [{"duration": "whole", "notes": [{"string": 1, "fret": 0}]}]},
+                },
+                {
+                    "number": 2,
+                    "double_bar": True,
+                    "voices": {"0": [{"duration": "whole", "notes": [{"string": 1, "fret": 2}]}]},
+                },
+            ]
+        )
+        rep = validate_score(sc, chunk_mode=False)
+        self.assertTrue(rep.ok)
+        self.assertEqual(len(rep.warnings), 1)
+        self.assertEqual(rep.warnings[0].location, "bar 2")
+        self.assertIn("double_bar", rep.warnings[0].message)
+
+        rep_chunk = validate_score(sc, chunk_mode=True)
+        self.assertTrue(rep_chunk.ok)
+        self.assertEqual(len(rep_chunk.warnings), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

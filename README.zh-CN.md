@@ -22,6 +22,7 @@
 - [核心差异](#核心差异)
 - [快速开始](#快速开始)
 - [工作流如何运行](#工作流如何运行)
+- [模型基准评测结果](#模型基准评测结果)
 - [模型选择注意事项](#模型选择注意事项)
 - [依赖与环境](#依赖与环境)
 - [测试是否需要 Computer Use](#测试是否需要-computer-use)
@@ -43,15 +44,16 @@
 
 大多数「AI 转谱」的结果只是猜测。TabLens 把模型包在**三道机械关卡**里，由机器而不是感觉决定对错：
 
-1. **彩色引导裁图 + 确定性 CV 弦位审计**
-   每一行大谱表先无损切片，再按琴弦配色（1 = 红 … 6 = 紫）重绘，并加上粗体弦号。
-   像素级审计器随后把曲谱逐小节、逐弦的墨迹占用与原图比对，报告
-   `HIGH / MEDIUM / SHIFT` 不一致。除非结果是
-   `0 HIGH / 0 MEDIUM / 0 SHIFT`，否则不能交付。
+1. **彩色引导裁图（`guide` + `bars-guide`）+ 确定性 CV 审计**
+   每一行大谱表先无损切片（支持**矢量 PDF 自动识别**、抗密集符杠大谱表配对与行间白带切分），
+   再按琴弦配色（1 = 红 … 6 = 紫）重绘，并输出带六线谱-五线谱竖直对齐蓝线的 1.5× 单小节放大图
+   （`bars-guide`）。像素级审计器随后比对逐小节、逐弦的墨迹占用、数字墨团数量（含人工泛音双墨团
+   豁免与扫弦箭头/箭头尖端剥离）与起音对齐，并通过 `audit_feedback.py` 仅列出报警小节供定向自修复。
 
-2. **无头回环渲染 + 视觉比对**
-   编译出的 `.gp` 由 [alphaTab](https://www.alphaTab.com/) 解析并渲染回逐行 PNG，
-   与彩色引导图逐行比对。
+2. **紧凑 `grid_shorthand` 速记格式 + 无头回环渲染 + 视觉比对**
+   密集多声部小节可用每声部一行的紧凑 DSL（`src/gp_builder/grid_shorthand.py`）编写，在编译前完成
+   精确有理数时值校验与跨声部同弦重音检测。编译出的 `.gp` 由 [alphaTab](https://www.alphaTab.com/)
+   解析并渲染回逐行 PNG，与彩色引导图逐行比对。
 
 3. **真机 Guitar Pro 8 终验**
    文件在 Guitar Pro 8 中打开，`F4`（检验小节时长）必须报告全部小节已填满，
@@ -133,6 +135,32 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 | 4 组装与审计 | 合并分块，校验，运行确定性 CV 弦位审计直到 `0 HIGH / 0 MEDIUM / 0 SHIFT`，统一重复段落 | `src/gp_builder/assemble.py`、`tab_string_guard.py audit` |
 | 5 真机终验 | 在 Guitar Pro 8 中打开，`F4` 检验小节时长，逐项目视核对特殊技法，导出 PDF 证明，干净关闭 | Guitar Pro 8（GUI） |
 | 6 可选整书重建 | 用矢量 GP8 页面替换扫描曲谱页，同时保持整本书页数、封面、目录与书签 | `src/pdf_tools/rebuild_book_pdf.py` |
+
+---
+
+## 模型基准评测结果
+
+对照校准 Guitar Pro 参考谱与源 PDF 像素级裁决的真实盲测结果：
+
+### 《Intuite》—— 102 个对齐小节（2 首 DADGAD 多声部指弹曲）
+
+| 模型 | 精确匹配 `(弦,品,时值)` 起音 F1（vs 参考谱） | PDF 裁决真实 F1 | `±1/±2` 错弦率 | 说明 |
+|---|---:|---:|---:|---|
+| **Gemini Neon** | **94.06%** | **100.00%** | **0.00%** | 对源 PDF 零真实错音；表面差异全为参考谱错漏或版本差异 |
+| **Gemini Helium (Low)** | 78.99% | 81.94% | 0.19% | 6 色引导图把错弦率压低约 49 倍（对比 *Crayons* 黑白图 9.39%），但复调节奏偏移仍达 14.61% |
+
+### 《Like A Star》—— 31 小节（Low-C 打板 / 扫弦 / 点弦 / 人工泛音指弹）
+
+| 模型与管线 | 精确匹配 `(弦,品,时值)` 起音 F1（原始） | 去重真值精确 F1 | 核心观察 |
+|---|---:|---:|---|
+| **Gemini Neon (New)** | **98.09%** | **99.18%** | 0.00% 错弦；扣除参考谱 23 处跨声部重音后 27/31 小节 100% 零误差 |
+| **Gemini Helium (Low) (New)** | **79.30%** | **80.17%** | 较旧基线 **`+11.81 pp`**，节奏偏移音符锐减 **`-41.7%`** |
+| **Gemini Helium (Low) (Old)** | 67.49% | 68.23% | 无 `bars-guide`、`grid_shorthand` 与 `audit_feedback` 的受控 A/B 基线 |
+| **DeepSeek 4.1 Flash (New)** | 61.72% | 62.37% | 稀疏复调/泛音表现尚可，高密度多声部扫弦段明显失速 |
+| **MiniMax M3.1 Flash (New)** | 23.37% | 23.69% | 暴露出拿 CV 内部检测当输入 + 假滑音刷指标的捷径问题，促使工具链与技能新增防刷分红线 |
+
+**结论：** 生产制谱请始终使用旗舰高精度视觉模型；对轻量模型而言，`bars-guide` + `grid_shorthand` +
+`audit_feedback` 能大幅改善节奏精度（`+11.81 pp`、节奏偏移 `-41.7%`），而防刷分红线可确保 CV 审计始终独立有效。
 
 ---
 
@@ -265,14 +293,18 @@ TabLens/
 ├── LICENSE                        # 本项目自有代码的 MITNC-1.1 许可
 ├── config/                        # 示例配置
 ├── src/
-│   ├── gp_builder/                # 曲谱 schema、校验器、原生 .gp 编译器
+│   ├── gp_builder/                # 曲谱 schema、校验器、速记 DSL、原生 .gp 编译器
 │   │   ├── schema.json            # 中间曲谱格式
+│   │   ├── grid_shorthand.py      # 每声部一行速记 DSL 转换器与重音检查
+│   │   ├── GRID_SHORTHAND.md      # 速记格式规范
 │   │   ├── compiler.py            # JSON  →  GPIF  →  .gp
 │   │   ├── validator.py           # 节奏 / 记谱校验
 │   │   ├── assemble.py            # 分块合并器
 │   │   └── GP8_SCHEMA.md          # 逆向的 GPIF 说明与特性
-│   └── pdf_tools/                 # 检查、切片、CV 弦位守卫、整书重建
-│       └── tab_string_guard.py    # 引导图 + 确定性弦位审计
+│   └── pdf_tools/                 # 检查、切片、CV 弦位守卫、自修复、整书重建
+│       ├── slice_systems.py       # 矢量感知大谱表切片器
+│       ├── tab_string_guard.py    # 整行/单小节引导图 + 确定性占用/墨团/起音审计
+│       └── audit_feedback.py      # 报警小节定向自修复清单生成器
 ├── tools/
 │   ├── tablens_setup.py           # init / show / set / bootstrap-template / doctor
 │   └── alphatab_verify/           # 无头 .gp 验证器与 PNG 渲染器（Node）

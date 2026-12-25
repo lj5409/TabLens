@@ -264,6 +264,15 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
                 f"Bar 'number' is {bar['number']} but expected sequential number is {bar_num}.",
             )
 
+        # Final-bar double_bar overrides GP8's automatic final thin-thick barline
+        if not chunk_mode and bar_idx == len(bars) - 1 and bar.get("double_bar"):
+            report.add_warning(
+                bar_loc,
+                "Final bar has 'double_bar': true, which overrides Guitar Pro 8's automatic "
+                "final thin-thick barline. Remove 'double_bar' on the final bar unless a "
+                "thin-thin double barline is specifically intended.",
+            )
+
         # Time signature
         if "time_signature" in bar and bar["time_signature"] is not None:
             cur_ts_str = str(bar["time_signature"])

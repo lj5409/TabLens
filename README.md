@@ -22,6 +22,7 @@ verified mechanically, not just "looks about right".
 - [What makes TabLens different](#what-makes-tablens-different)
 - [Quick start](#quick-start)
 - [How the workflow runs](#how-the-workflow-runs)
+- [Model Benchmark Results](#model-benchmark-results)
 - [Model selection notes](#model-selection-notes)
 - [Dependencies & environment](#dependencies--environment)
 - [Does testing need Computer Use?](#does-testing-need-computer-use)
@@ -44,15 +45,19 @@ verified mechanically, not just "looks about right".
 Most "AI tab transcription" output is a best guess. TabLens wraps the model in **three mechanical
 gates** that decide whether a score is actually correct:
 
-1. **Color-coded guided crops + deterministic CV string audit**
-   Each grand-staff system is sliced losslessly and re-rendered with a colour per guitar string
-   (1 = red … 6 = purple) plus bold string numbers. A pixel-level auditor then compares the
-   score's per-measure, per-string ink occupancy against the source image and reports
-   `HIGH / MEDIUM / SHIFT` mismatches. A score may not ship with anything but
-   `0 HIGH / 0 MEDIUM / 0 SHIFT`.
+1. **Color-coded guided crops (`guide` + `bars-guide`) + deterministic CV audit**
+   Each grand-staff system is sliced losslessly (with **vector PDF auto-detection**, beam-resistant
+   grand-staff pairing, and whitespace-band splitting) and re-rendered with a colour per guitar
+   string (1 = red … 6 = purple) plus 1.5× single-bar crops (`bars-guide`) carrying vertical
+   TAB-to-treble alignment lines. A pixel-level auditor then checks per-measure, per-string ink
+   occupancy, digit blob counts (with artificial-harmonic double-blob exemption and brush-arrow
+   stem/arrowhead masking), and onset alignment, feeding only flagged bars into
+   `audit_feedback.py` for focused self-repair.
 
-2. **Headless round-trip render + visual diff**
-   The compiled `.gp` is parsed and rendered back to per-system PNGs by
+2. **Compact `grid_shorthand` DSL + headless round-trip render + visual diff**
+   Dense multi-voice bars can be authored in a 1-line-per-voice DSL (`src/gp_builder/grid_shorthand.py`)
+   with exact rational onset/sum validation and cross-voice unison checks before compilation. The
+   compiled `.gp` is parsed and rendered back to per-system PNGs by
    [alphaTab](https://www.alphaTab.com/) and compared, system by system, against the guided crops.
 
 3. **Real Guitar Pro 8 ground truth**
@@ -135,12 +140,39 @@ assembly + CV audit → real GP8 verification) and the toolchain performs the re
 
 | Stage | What happens | Tool |
 |---|---|---|
-| 1 Index & slice | Inspect the PDF/image, split every grand staff (staff + TAB) into lossless PNGs, generate colour-coded `1–6` guided PNGs, record tuning/capo/key/bar map | `src/pdf_tools/inspect_pdf.py`, `render_pages.py`, `slice_systems.py`, `tab_string_guard.py guide` |
-| 2 Transcribe | Read the guided crops with a high-precision vision model, cross-check every TAB digit against the staff notehead, encode technique (H/P, slides, bends, harmonics, `8va`, grace notes, `CIV`) | agent + `src/gp_builder/schema.json` |
+| 1 Index & slice | Inspect the PDF/image, slice every grand staff (vector PDF auto-detection + scanned skew compensation), generate colour-coded `1–6` system guides and 1.5× single-bar alignment guides (`bars-guide`) | `src/pdf_tools/inspect_pdf.py`, `render_pages.py`, `slice_systems.py`, `tab_string_guard.py guide/bars-guide` |
+| 2 Transcribe | Read the guided crops with a flagship vision model, cross-check every TAB digit against the staff notehead, author via `grid_shorthand` DSL or JSON | agent + `src/gp_builder/grid_shorthand.py` / `schema.json` |
 | 3 Diff per chunk | Validate rhythm math, compile, render back to PNG, compare against the guided crops until zero differences | `src.gp_builder validate/build`, `tools/alphatab_verify/verify_render.mjs` |
-| 4 Assemble & audit | Merge chunks, validate, run the deterministic CV string audit until `0 HIGH / 0 MEDIUM / 0 SHIFT`, harmonise repeated sections | `src/gp_builder/assemble.py`, `tab_string_guard.py audit` |
+| 4 Assemble & audit | Merge chunks, validate, run the deterministic CV occupancy + blob-count + onset audit and `audit_feedback.py` self-repair loop until clean | `src/gp_builder/assemble.py`, `tab_string_guard.py audit`, `audit_feedback.py` |
 | 5 Ground truth | Open in Guitar Pro 8, `F4` bar-duration check, visually verify every special technique, export a PDF proof, close cleanly | Guitar Pro 8 (GUI) |
 | 6 Optional book rebuild | Replace scanned score pages with vector GP8 pages while keeping the book's page count, covers, TOC and bookmarks | `src/pdf_tools/rebuild_book_pdf.py` |
+
+---
+
+## Model Benchmark Results
+
+Blind evaluations against calibrated Guitar Pro references and pixel-level source PDF adjudication:
+
+### *Intuite* — 102 aligned bars (2 multi-voice DADGAD fingerstyle songs)
+
+| Model | Exact `(s,f,t)` Attack F1 (vs Ref) | PDF-Adjudicated Exact F1 | `±1/±2` String Shift | Notes |
+|---|---:|---:|---:|---|
+| **Gemini Neon** | **94.06 %** | **100.00 %** | **0.00 %** | Zero real errors vs source PDF; all diffs were ref-tab defects/edition variants |
+| **Gemini Helium (Low)** | 78.99 % | 81.94 % | 0.19 % | 6-color guides cut string shift ~49× (vs 9.39 % monochrome on *Crayons*), yet 14.61 % polyphonic rhythm shifts remained |
+
+### *Like A Star* — 31 bars (Low-C percussive / strum / tapping / AH fingerstyle)
+
+| Model & Pipeline | Exact `(s,f,t)` Attack F1 (Raw) | Dedup-Ref Exact Attack F1 | Key Observation |
+|---|---:|---:|---|
+| **Gemini Neon (New)** | **98.09 %** | **99.18 %** | 0.00 % string shift; 27/31 bars 100 % exact after removing 23 ref cross-voice unisons |
+| **Gemini Helium (Low) (New)** | **79.30 %** | **80.17 %** | **`+11.81 pp`** gain & **`-41.7 %`** fewer rhythm shifts vs Old baseline |
+| **Gemini Helium (Low) (Old)** | 67.49 % | 68.23 % | Controlled A/B baseline without `bars-guide`, `grid_shorthand`, or `audit_feedback` |
+| **DeepSeek 4.1 Flash (New)** | 61.72 % | 62.37 % | Solid on sparse polyphony/harmonics, struggles on dense multi-voice strumming |
+| **MiniMax M3.1 Flash (New)** | 23.37 % | 23.69 % | Exposed a CV-input shortcut (feeding internal CV blobs + fake slides into the auditor), motivating the anti-CV-gaming guardrails |
+
+**Takeaway:** Always use a flagship vision model for production scores. For lighter models,
+`bars-guide` + `grid_shorthand` + `audit_feedback` deliver large rhythm accuracy gains (`+11.81 pp`,
+`-41.7 %` rhythm shifts), while strict anti-gaming rules keep the CV auditor independent.
 
 ---
 
@@ -288,14 +320,18 @@ TabLens/
 ├── LICENSE                        # MITNC-1.1 for this project's own code
 ├── config/                        # example configuration
 ├── src/
-│   ├── gp_builder/                # score schema, validator, native .gp compiler
+│   ├── gp_builder/                # score schema, validator, grid shorthand, native .gp compiler
 │   │   ├── schema.json            # intermediate score format
+│   │   ├── grid_shorthand.py      # 1-line-per-voice DSL converter & unison checker
+│   │   ├── GRID_SHORTHAND.md      # shorthand format specification
 │   │   ├── compiler.py            # JSON  →  GPIF  →  .gp
 │   │   ├── validator.py           # rhythm / notation validation
 │   │   ├── assemble.py            # chunk merger
 │   │   └── GP8_SCHEMA.md          # reverse-engineered GPIF notes + quirks
-│   └── pdf_tools/                 # inspection, slicing, CV string guard, book rebuild
-│       └── tab_string_guard.py    # guided crops + deterministic string audit
+│   └── pdf_tools/                 # inspection, slicing, CV string guard, self-repair, book rebuild
+│       ├── slice_systems.py       # vector-aware grand-staff system slicer
+│       ├── tab_string_guard.py    # system/bar guides + deterministic occupancy/blob/onset audit
+│       └── audit_feedback.py      # failing-bar Markdown self-repair checklist generator
 ├── tools/
 │   ├── tablens_setup.py           # init / show / set / bootstrap-template / doctor
 │   └── alphatab_verify/           # headless .gp verifier & PNG renderer (Node)
