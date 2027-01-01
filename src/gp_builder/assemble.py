@@ -19,38 +19,20 @@ import pathlib
 import sys
 from typing import Any
 
-from .music_theory import beat_duration_fraction
-from .validator import _extract_voices, validate_score
+from .music_theory import normalize_triplet_feel
+from .score_analysis import extract_voices, find_cross_voice_unisons
+from .validator import validate_score
 
 
 def find_cross_voice_same_string_unisons(
     bars: list[dict[str, Any]],
 ) -> list[tuple[int, Fraction, int, list[tuple[int, int]]]]:
-    """Return list of (bar_number, offset_whole_notes, string, [(voice_idx, fret), ...])
-    where multiple voices attack the exact same string at the exact same beat offset.
-    """
-    findings: list[tuple[int, Fraction, int, list[tuple[int, int]]]] = []
-    for idx, bar in enumerate(bars, 1):
-        bar_num = int(bar.get("number", idx))
-        voices = _extract_voices(bar)
-        at: dict[tuple[Fraction, int], list[tuple[int, int]]] = {}
-        for v_idx, beats in sorted(voices.items()):
-            pos = Fraction(0, 1)
-            for beat in beats:
-                for note in beat.get("notes", []):
-                    g_str = int(note["string"])
-                    fret = int(note["fret"])
-                    at.setdefault((pos, g_str), []).append((v_idx, fret))
-                pos += beat_duration_fraction(
-                    beat["duration"],
-                    int(beat.get("dots", 0)),
-                    beat.get("tuplet"),
-                    beat.get("grace"),
-                )
-        for (pos, g_str), hits in sorted(at.items()):
-            if len({v for v, _ in hits}) > 1:
-                findings.append((bar_num, pos, g_str, hits))
-    return findings
+    """Backward-compatible wrapper returning (bar_number, offset, string, [(voice_idx, fret), ...])."""
+    raw = find_cross_voice_unisons(bars, skip_rests=True, skip_grace=False)
+    return [
+        (item["bar"], item["onset"], item["string"], [(v, f) for v, f, _ in item["hits"]])
+        for item in raw
+    ]
 
 
 def count_score_stats(score: dict[str, Any]) -> dict[str, int]:
@@ -61,14 +43,14 @@ def count_score_stats(score: dict[str, Any]) -> dict[str, int]:
     rests_count = 0
     notes_count = 0
     for bar in bars:
-        voices = _extract_voices(bar)
+        voices = extract_voices(bar)
         for blist in voices.values():
             if not blist:
                 continue
             voices_count += 1
             for beat in blist:
                 beats_count += 1
-                if beat.get("rest"):
+                if beat.get("rest") or not beat.get("notes"):
                     rests_count += 1
                 notes_count += len(beat.get("notes", []))
     return {
@@ -78,6 +60,31 @@ def count_score_stats(score: dict[str, Any]) -> dict[str, int]:
         "rests": rests_count,
         "notes": notes_count,
     }
+
+
+def _norm_key(val: Any) -> tuple[int, str] | None:
+    if not isinstance(val, dict) or "accidentals" not in val:
+        return None
+    return int(val["accidentals"]), str(val.get("mode", "Major") or "Major")
+
+
+def _norm_tempo(val: Any) -> tuple[float, str] | None:
+    if val is None:
+        return None
+    if isinstance(val, dict):
+        bpm = val.get("bpm")
+        if bpm is None:
+            return None
+        return float(bpm), str(val.get("unit", "quarter") or "quarter").lower()
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return float(val), "quarter"
+    return None
+
+
+def _norm_triplet(val: Any) -> str | None:
+    if val is None:
+        return None
+    return normalize_triplet_feel(val)
 
 
 def assemble_chunks(
@@ -90,7 +97,16 @@ def assemble_chunks(
     time_signature_override: str | None = None,
     bars_per_line: int | None = None,
 ) -> dict[str, Any]:
-    """Merge ordered chunk JSON files into a single validated score dictionary."""
+    """Merge ordered chunk JSON files into a single validated score dictionary.
+
+    Enforces cross-chunk state continuity:
+    - Bar-level properties are the single source of truth for mid-song changes.
+    - For chunks[i > 0], explicitly declared top-level ``time_signature``, ``key``,
+      ``tempo``, or ``triplet_feel`` that conflicts with the effective state at the end
+      of the previous chunk raises ``ValueError`` unless ``bars[0]`` explicitly overrides it.
+    - Explicitly declared ``default_dynamic`` changes on chunks[i > 0] are injected into
+      beat 0 of each active voice of the chunk's first bar (when beat 0 has no explicit dynamic).
+    """
     if not chunk_paths:
         raise ValueError("At least one chunk JSON path is required.")
 
@@ -134,13 +150,58 @@ def assemble_chunks(
     if bars_per_line is not None:
         assembled.setdefault("layout", {})["bars_per_line"] = int(bars_per_line)
 
-    # Concatenate bars and verify contiguous numbering
+    # Effective state tracking across chunks
+    cur_ts = str(assembled.get("time_signature", "4/4")).strip()
+    cur_key = _norm_key(assembled.get("key", {"accidentals": 0, "mode": "Major"}))
+    cur_tempo = _norm_tempo(assembled.get("tempo", 120))
+    cur_triplet = _norm_triplet(assembled.get("triplet_feel", "None"))
+    cur_dyn = str(assembled.get("default_dynamic", "MF")).upper()
+
     merged_bars: list[dict[str, Any]] = []
     for ch_idx, ch in enumerate(chunks):
         ch_bars = ch.get("bars", [])
         if not isinstance(ch_bars, list) or not ch_bars:
             raise ValueError(f"Chunk {chunk_paths[ch_idx]} has no bars.")
-        for b in ch_bars:
+
+        first_bar_raw = ch_bars[0] if isinstance(ch_bars[0], dict) else {}
+        if ch_idx > 0:
+            # Validate explicit top-level headers against running state
+            if ch.get("time_signature") is not None and first_bar_raw.get("time_signature") is None:
+                ch_ts = str(ch["time_signature"]).strip()
+                if ch_ts != cur_ts:
+                    raise ValueError(
+                        f"Chunk {chunk_paths[ch_idx]} declares top-level time_signature={ch_ts!r}, "
+                        f"conflicting with running state {cur_ts!r} without overriding bars[0].time_signature."
+                    )
+            if ch.get("key") is not None and first_bar_raw.get("key") is None:
+                ch_key = _norm_key(ch["key"])
+                if ch_key is not None and ch_key != cur_key:
+                    raise ValueError(
+                        f"Chunk {chunk_paths[ch_idx]} declares top-level key={ch['key']!r}, "
+                        f"conflicting with running state {cur_key!r} without overriding bars[0].key."
+                    )
+            if ch.get("tempo") is not None and first_bar_raw.get("tempo") is None:
+                ch_tempo = _norm_tempo(ch["tempo"])
+                if ch_tempo is not None and ch_tempo != cur_tempo:
+                    raise ValueError(
+                        f"Chunk {chunk_paths[ch_idx]} declares top-level tempo={ch['tempo']!r}, "
+                        f"conflicting with running state {cur_tempo!r} without overriding bars[0].tempo."
+                    )
+            if ch.get("triplet_feel") is not None and first_bar_raw.get("triplet_feel") is None:
+                ch_trip = _norm_triplet(ch["triplet_feel"])
+                if ch_trip is not None and ch_trip != cur_triplet:
+                    raise ValueError(
+                        f"Chunk {chunk_paths[ch_idx]} declares top-level triplet_feel={ch['triplet_feel']!r}, "
+                        f"conflicting with running state {cur_triplet!r} without overriding bars[0].triplet_feel."
+                    )
+
+        inject_dyn: str | None = None
+        if ch_idx > 0 and ch.get("default_dynamic") is not None:
+            ch_dyn = str(ch["default_dynamic"]).upper()
+            if ch_dyn != cur_dyn:
+                inject_dyn = ch_dyn
+
+        for b_local_idx, b in enumerate(ch_bars):
             expected_num = len(merged_bars) + 1
             b_copy = copy.deepcopy(b)
             orig_num = b_copy.get("number")
@@ -150,6 +211,34 @@ def assemble_chunks(
                     f"expected bar {expected_num}, found number={orig_num}."
                 )
             b_copy["number"] = expected_num
+
+            if b_local_idx == 0 and inject_dyn is not None:
+                voices = extract_voices(b_copy)
+                for blist in voices.values():
+                    if isinstance(blist, list) and blist and isinstance(blist[0], dict):
+                        if blist[0].get("dynamic") is None:
+                            blist[0]["dynamic"] = inject_dyn
+                cur_dyn = inject_dyn
+
+            # Update running states from bar-level changes
+            if b_copy.get("time_signature") is not None:
+                cur_ts = str(b_copy["time_signature"]).strip()
+            if b_copy.get("key") is not None:
+                nk = _norm_key(b_copy["key"])
+                if nk is not None:
+                    cur_key = nk
+            if b_copy.get("tempo") is not None:
+                nt = _norm_tempo(b_copy["tempo"])
+                if nt is not None:
+                    cur_tempo = nt
+            if b_copy.get("triplet_feel") is not None:
+                cur_triplet = _norm_triplet(b_copy["triplet_feel"])
+            # Track effective dynamic from voice 0 beats
+            voices = extract_voices(b_copy)
+            for bt in voices.get(0, []):
+                if isinstance(bt, dict) and bt.get("dynamic") is not None:
+                    cur_dyn = str(bt["dynamic"]).upper()
+
             merged_bars.append(b_copy)
 
     assembled["bars"] = merged_bars

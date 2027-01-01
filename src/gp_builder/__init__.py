@@ -14,6 +14,15 @@ from .music_theory import (
     resolve_tuning,
     transpose_key_signature,
 )
+from .score_analysis import (
+    check_analysis_score_parity,
+    compute_bar_canonical_hash,
+    compute_voice_duration_sums,
+    extract_bar_attack_and_rest_profile,
+    extract_voices,
+    find_cross_voice_unisons,
+    iter_bar_voice_events,
+)
 from .validator import ValidationError, ValidationIssue, ValidationReport, validate_score
 
 __all__ = [
@@ -22,11 +31,18 @@ __all__ = [
     "ValidationIssue",
     "ValidationReport",
     "beat_duration_fraction",
+    "check_analysis_score_parity",
     "compile_file",
     "compile_gpif",
     "compile_score",
+    "compute_bar_canonical_hash",
+    "compute_voice_duration_sums",
+    "extract_bar_attack_and_rest_profile",
+    "extract_voices",
+    "find_cross_voice_unisons",
     "gpif_string_to_guitar",
     "guitar_string_to_gpif",
+    "iter_bar_voice_events",
     "parse_pitch_to_midi",
     "resolve_tuning",
     "transpose_key_signature",

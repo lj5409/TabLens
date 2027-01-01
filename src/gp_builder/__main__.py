@@ -5,7 +5,7 @@
 """CLI entry point for src.gp_builder.
 
 Usage:
-    python -m src.gp_builder validate <input.json> [--chunk-mode]
+    python -m src.gp_builder validate <input.json> [--chunk-mode] [--analysis <analysis.json>]
     python -m src.gp_builder build <input.json> -o <output.gp> [--dump-gpif <path>] [--chunk-mode] [--no-validate]
 """
 
@@ -17,6 +17,7 @@ import pathlib
 import sys
 
 from .compiler import compile_score
+from .score_analysis import check_analysis_score_parity
 from .validator import ValidationError, validate_score
 
 
@@ -31,14 +32,37 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         print(f"Error: invalid JSON in {src}: {exc}", file=sys.stderr)
         return 2
 
+    analysis_data = None
+    if getattr(args, "analysis", None):
+        ana_path = pathlib.Path(args.analysis)
+        if not ana_path.is_file():
+            print(f"Error: analysis file not found: {ana_path}", file=sys.stderr)
+            return 2
+        try:
+            analysis_data = json.loads(ana_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            print(f"Error: invalid JSON in {ana_path}: {exc}", file=sys.stderr)
+            return 2
+
     report = validate_score(data, chunk_mode=bool(getattr(args, "chunk_mode", False)))
     print(report.format_summary())
-    if report.ok:
+
+    parity_issues = check_analysis_score_parity(analysis_data, data) if analysis_data is not None else []
+    for item in parity_issues:
+        bar_tag = f"bar {item['bar']}" if item.get("bar") is not None else "global"
+        print(
+            f"[ERROR] ({bar_tag}): {item['rule_code']} on '{item['field']}': "
+            f"expected {item['expected']!r}, got {item['actual']!r}",
+            file=sys.stderr,
+        )
+
+    if report.ok and not parity_issues:
         bars = data.get("bars", [])
         print(f"OK: {src.name} ({len(bars)} bars, {len(report.warnings)} warning(s))")
         return 0
+    total_errors = len(report.errors) + len(parity_issues)
     print(
-        f"FAILED: {len(report.errors)} error(s), {len(report.warnings)} warning(s)",
+        f"FAILED: {total_errors} error(s), {len(report.warnings)} warning(s)",
         file=sys.stderr,
     )
     return 1
@@ -94,6 +118,11 @@ def main(argv: list[str] | None = None) -> int:
         "--chunk-mode",
         action="store_true",
         help="Allow non-1 starting bar.number and relax cross-chunk D.S./Segno/Coda checks.",
+    )
+    p_val.add_argument(
+        "--analysis",
+        default=None,
+        help="Optional analysis.json path for metadata and barre-span parity validation.",
     )
     p_val.set_defaults(func=_cmd_validate)
 
