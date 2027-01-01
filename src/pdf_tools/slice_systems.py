@@ -21,8 +21,17 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+import os
 import numpy as np
 from PIL import Image
+
+from src.pdf_tools.cv_primitives import (
+    estimate_skew_slope as _cv_estimate_skew_slope,
+    find_runs_1d as _find_runs_1d,
+    keep_horizontal_runs as _keep_horizontal_runs,
+    longest_bridged_run as _longest_bridged_run,
+    shear_ink as _shear_ink,
+)
 
 try:
     import pymupdf  # type: ignore[import-untyped]
@@ -208,130 +217,24 @@ class SystemCrop:
     crop_bbox: list[int]  # [x0, y0, x1, y1] in source image pixels
     crop_width_px: int
     crop_height_px: int
+    page_width_px: int
+    page_height_px: int
     detected_skew_deg: float
     treble_y_range: list[int]
     tab_y_range: list[int] | None
     staff_x_range: list[int]
 
 
-def _find_runs_1d(mask: np.ndarray) -> list[tuple[int, int]]:
-    """Return inclusive (start, end) index runs where 1D boolean mask is True."""
-    if not np.any(mask):
-        return []
-    padded = np.concatenate(([False], mask, [False]))
-    diffs = np.diff(padded.astype(np.int8))
-    starts = np.where(diffs == 1)[0]
-    ends = np.where(diffs == -1)[0] - 1
-    return [(int(s), int(e)) for s, e in zip(starts, ends)]
-
-
-def _longest_bridged_run(row_ink: np.ndarray, max_gap: int) -> tuple[int, int, int]:
-    """Find the longest horizontal ink span in a 1D row, bridging gaps <= max_gap.
-
-    Returns (length, start_x, end_x).
-    """
-    xs = np.where(row_ink)[0]
-    if xs.size == 0:
-        return 0, 0, 0
-    gaps = np.diff(xs)
-    breaks = np.where(gaps > max_gap)[0]
-    starts = np.concatenate(([0], breaks + 1))
-    ends = np.concatenate((breaks, [xs.size - 1]))
-    best_len = 0
-    best_x0 = 0
-    best_x1 = 0
-    for s_idx, e_idx in zip(starts, ends):
-        x0 = int(xs[s_idx])
-        x1 = int(xs[e_idx])
-        span = x1 - x0 + 1
-        if span > best_len:
-            best_len = span
-            best_x0 = x0
-            best_x1 = x1
-    return best_len, best_x0, best_x1
-
-
-def _shear_ink(ink: np.ndarray, slope: float) -> np.ndarray:
-    """Apply a fast vertical shear y' = y - round(slope * (x - w/2)) to deskew horizontal lines."""
-    if abs(slope) < 1e-6:
-        return ink
-    h, w = ink.shape
-    xs = np.arange(w, dtype=np.float32) - (w / 2.0)
-    shifts = np.rint(slope * xs).astype(np.int32)
-    out = np.zeros_like(ink)
-    ys = np.arange(h, dtype=np.int32)[:, None]
-    src_y = ys + shifts[None, :]
-    valid = (src_y >= 0) & (src_y < h)
-    src_y_clipped = np.clip(src_y, 0, h - 1)
-    out = np.where(valid, ink[src_y_clipped, np.arange(w)[None, :]], False)
-    return out
-
-
 def estimate_skew_slope(ink_interior: np.ndarray) -> float:
-    """Estimate small scan skew slope (dy/dx) in [-2.5 deg, +2.5 deg] by maximizing row-projection sharpness."""
-    # Downsample by 4x horizontally and 2x vertically for speed while preserving thin lines
-    sub = ink_interior[::2, ::4]
-    h, w = sub.shape
-    if h < 100 or w < 100:
-        return 0.0
-
-    # Because we subsampled y by 2 and x by 4, slope_sub = slope_orig * (4 / 2) = 2 * slope_orig
-    def score_slope(slope_orig: float) -> float:
-        sheared = _shear_ink(sub, slope_orig * 2.0)
-        proj = sheared.sum(axis=1, dtype=np.float64)
-        # Emphasize sharp high-density horizontal lines (cube/square energy)
-        return float(np.sum(proj * proj))
-
-    # Coarse search: -2.0 deg to +2.0 deg in 0.2 deg steps
-    best_deg = 0.0
-    best_score = -1.0
-    for deg_10 in range(-20, 21, 2):
-        deg = deg_10 / 10.0
-        slope = float(np.tan(np.deg2rad(deg)))
-        sc = score_slope(slope)
-        if sc > best_score:
-            best_score = sc
-            best_deg = deg
-
-    # Fine search around best_deg in 0.04 deg steps
-    fine_best_deg = best_deg
-    fine_best_score = best_score
-    for step in range(-5, 6):
-        deg = best_deg + step * 0.04
-        slope = float(np.tan(np.deg2rad(deg)))
-        sc = score_slope(slope)
-        if sc > fine_best_score:
-            fine_best_score = sc
-            fine_best_deg = deg
-
-    return float(np.tan(np.deg2rad(fine_best_deg)))
-
-
-def _keep_horizontal_runs(ink: np.ndarray, min_run_len: int) -> np.ndarray:
-    """Keep only horizontal ink pixels belonging to contiguous runs >= min_run_len.
-
-    This cleanly strips isolated noteheads, stems, dots, and fret digits while preserving
-    long horizontal staff lines so dense chords never merge adjacent staff lines.
-    """
-    if min_run_len <= 1:
-        return ink
-    h, w = ink.shape
-    # Fast vectorized horizontal opening via cumulative sums:
-    # 1) Erosion: True at x if ink[:, x:x+min_run_len] are all True
-    cs = np.zeros((h, w + 1), dtype=np.int32)
-    np.cumsum(ink, axis=1, out=cs[:, 1:])
-    window_sum = cs[:, min_run_len:] - cs[:, :-min_run_len]
-    eroded = window_sum == min_run_len  # shape (h, w - min_run_len + 1)
-
-    # 2) Dilation back by min_run_len using prefix sums on padded eroded mask
-    pad = np.zeros((h, w + min_run_len), dtype=np.int32)
-    pad[:, min_run_len : min_run_len + eroded.shape[1]] = eroded
-    cs2 = np.zeros((h, w + min_run_len + 1), dtype=np.int32)
-    np.cumsum(pad, axis=1, out=cs2[:, 1:])
-    # Pixel x is covered if any eroded start s in [x - min_run_len + 1, x] is True
-    # In pad coordinates, s is shifted by +min_run_len -> [x + 1, x + min_run_len]
-    dilated = (cs2[:, min_run_len + 1 : min_run_len + 1 + w] - cs2[:, 1 : 1 + w]) > 0
-    return dilated & ink
+    """Estimate small scan skew slope (dy/dx) via shared cv_primitives."""
+    return _cv_estimate_skew_slope(
+        ink_interior,
+        min_height_px=200,
+        min_width_px=400,
+        energy_power=2,
+        max_deg=2.0,
+        fine_step=0.04,
+    )
 
 
 def detect_staff_bands(
@@ -764,6 +667,8 @@ def slice_page_systems(
                 crop_bbox=[int(x0), int(y0), int(x1), int(y1)],
                 crop_width_px=int(x1 - x0),
                 crop_height_px=int(y1 - y0),
+                page_width_px=int(w),
+                page_height_px=int(h),
                 detected_skew_deg=round(skew_deg, 3),
                 treble_y_range=[int(treble.y_top), int(treble.y_bot)],
                 tab_y_range=[int(tab.y_top), int(tab.y_bot)] if tab is not None else None,
@@ -823,13 +728,32 @@ def slice_song_pages(
         )
         next_global += len(page_crops)
 
-    manifest = {
+    eff_pdf = pdf_path
+    if eff_pdf is None:
+        for entry in page_entries:
+            if entry.get("pdf_path"):
+                eff_pdf = entry["pdf_path"]
+                break
+
+    source_pdf_str: str | None = None
+    if eff_pdf is not None:
+        pdf_abs = Path(eff_pdf).resolve()
+        base_dir = Path(manifest_path).resolve().parent if manifest_path else out_dir.resolve()
+        try:
+            source_pdf_str = Path(os.path.relpath(pdf_abs, base_dir)).as_posix()
+        except ValueError:
+            source_pdf_str = pdf_abs.as_posix()
+
+    manifest: dict[str, Any] = {
+        "schema_version": "1.0",
         "song_title": song_title,
         "total_pages": len(page_entries),
         "total_systems": len(all_crops),
         "pages": per_page_summary,
         "systems": [asdict(c) for c in all_crops],
     }
+    if source_pdf_str is not None:
+        manifest["source_pdf"] = source_pdf_str
 
     if manifest_path:
         mpath = Path(manifest_path)
