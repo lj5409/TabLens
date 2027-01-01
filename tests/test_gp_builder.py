@@ -536,8 +536,17 @@ class TestCompiler(unittest.TestCase):
                 self.assertEqual(len(root.find("Bars")), 10)
 
     def test_capo_impacts_notation_toggle(self) -> None:
-        sc_default = _minimal_score(
+        # Missing capo_impacts_notation when capo > 0 must now be rejected
+        sc_missing = _minimal_score(
             track={"tuning": "dadgad", "capo": 2},
+            key={"accidentals": 4, "mode": "Major"},
+        )
+        rep_missing = validate_score(sc_missing)
+        self.assertFalse(rep_missing.ok)
+        self.assertTrue(any("capo_impacts_notation" in e.location for e in rep_missing.errors))
+
+        sc_default = _minimal_score(
+            track={"tuning": "dadgad", "capo": 2, "capo_impacts_notation": True},
             key={"accidentals": 4, "mode": "Major"},
         )
         xml_default = compile_gpif(sc_default)
@@ -891,6 +900,255 @@ class TestCompiler(unittest.TestCase):
         rep_chunk = validate_score(sc, chunk_mode=True)
         self.assertTrue(rep_chunk.ok)
         self.assertEqual(len(rep_chunk.warnings), 0)
+
+
+
+
+class TestPhase1GpBuilderUpgrades(unittest.TestCase):
+    def test_dangling_slide_error_and_same_fret_warning(self) -> None:
+        # Dangling legato slide (no target note on string 1 in next beat) -> error
+        sc_dangling = _minimal_score(
+            bars=[
+                {
+                    "number": 1,
+                    "voices": {
+                        "0": [
+                            {"duration": "half", "notes": [{"string": 1, "fret": 5, "slide": "legato"}]},
+                            {"duration": "half", "rest": True},
+                        ]
+                    },
+                }
+            ]
+        )
+        rep = validate_score(sc_dangling)
+        self.assertFalse(rep.ok)
+        self.assertTrue(any("dangling" in e.message.lower() or "slide" in e.message.lower() for e in rep.errors))
+
+        # Same-fret legato slide -> warning only, still ok
+        sc_same = _minimal_score(
+            bars=[
+                {
+                    "number": 1,
+                    "voices": {
+                        "0": [
+                            {"duration": "half", "notes": [{"string": 1, "fret": 5, "slide": "legato"}]},
+                            {"duration": "half", "notes": [{"string": 1, "fret": 5}]},
+                        ]
+                    },
+                }
+            ]
+        )
+        rep_same = validate_score(sc_same)
+        self.assertTrue(rep_same.ok, str(rep_same.errors))
+        self.assertTrue(any("identical frets" in w.message.lower() for w in rep_same.warnings))
+
+    def test_chunk_mode_boundary_bar_guards(self) -> None:
+        # base_bar_num == 1 MUST reject tie_end & hopo destination on bar 1 beat 0
+        sc_b1 = _minimal_score(
+            bars=[
+                {
+                    "number": 1,
+                    "voices": {
+                        "0": [
+                            {"duration": "half", "notes": [{"string": 1, "fret": 5, "tie_end": True}]},
+                            {"duration": "half", "notes": [{"string": 1, "fret": 7, "hopo": "destination"}]},
+                        ]
+                    },
+                }
+            ]
+        )
+        rep_b1 = validate_score(sc_b1, chunk_mode=True)
+        self.assertFalse(rep_b1.ok)
+
+        # base_bar_num == 5 allows tie_end on non_grace[0] (after leading grace) and outgoing slide/tie/hopo on last bar
+        sc_b5 = _minimal_score(
+            bars=[
+                {
+                    "number": 5,
+                    "voices": {
+                        "0": [
+                            {"duration": "16th", "grace": "before_beat", "notes": [{"string": 2, "fret": 2}]},
+                            {"duration": "half", "notes": [{"string": 1, "fret": 5, "tie_end": True}]},
+                            {"duration": "half", "notes": [{"string": 1, "fret": 7, "hopo": "origin"}]},
+                        ]
+                    },
+                },
+                {
+                    "number": 6,
+                    "voices": {
+                        "0": [
+                            {"duration": "half", "notes": [{"string": 1, "fret": 9, "hopo": "destination"}]},
+                            {"duration": "half", "notes": [{"string": 1, "fret": 9, "tie_start": True, "slide": "shift"}]},
+                        ]
+                    },
+                },
+            ]
+        )
+        rep_b5 = validate_score(sc_b5, chunk_mode=True)
+        self.assertTrue(rep_b5.ok, str(rep_b5.errors))
+
+        # Delayed voice entry on bar 6 (not first bar of chunk!) must NOT be exempted for dangling tie_end
+        sc_mid_delay = _minimal_score(
+            bars=[
+                {"number": 5, "voices": {"0": [{"duration": "whole", "notes": [{"string": 1, "fret": 0}]}]}},
+                {
+                    "number": 6,
+                    "voices": {
+                        "0": [{"duration": "whole", "notes": [{"string": 1, "fret": 0}]}],
+                        "1": [{"duration": "whole", "notes": [{"string": 6, "fret": 0, "tie_end": True}]}],
+                    },
+                },
+            ]
+        )
+        rep_delay = validate_score(sc_mid_delay, chunk_mode=True)
+        self.assertFalse(rep_delay.ok)
+
+    def test_assemble_dynamic_injection_and_header_conflict(self) -> None:
+        from src.gp_builder.assemble import assemble_chunks
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            c1 = _minimal_score(
+                default_dynamic="mf",
+                bars=[{"number": 1, "voices": {"0": [{"duration": "whole", "notes": [{"string": 1, "fret": 0}]}]}}],
+            )
+            c2_dyn = {
+                "default_dynamic": "pp",
+                "bars": [{"number": 2, "voices": {"0": [{"duration": "whole", "notes": [{"string": 1, "fret": 2}]}]}}],
+            }
+            p1 = tdir / "chunk_1.json"
+            p2 = tdir / "chunk_2.json"
+            out_p = tdir / "full.json"
+            p1.write_text(json.dumps(c1), encoding="utf-8")
+            p2.write_text(json.dumps(c2_dyn), encoding="utf-8")
+            merged = assemble_chunks([p1, p2])
+            self.assertNotIn("default_dynamic", merged["bars"][1])
+            self.assertEqual(merged["bars"][1]["voices"]["0"][0].get("dynamic"), "PP")
+
+            # Conflicting top-level time_signature without bar[0] override must raise ValueError
+            c2_conflict = {
+                "time_signature": "3/4",
+                "bars": [{"number": 2, "voices": {"0": [{"duration": "half", "dots": 1, "notes": [{"string": 1, "fret": 2}]}]}}],
+            }
+            p2c = tdir / "chunk_2_conflict.json"
+            p2c.write_text(json.dumps(c2_conflict), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                assemble_chunks([p1, p2c])
+
+    def test_cli_validate_with_analysis_exit_codes(self) -> None:
+        from src.gp_builder.__main__ import main as gp_main
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            sc = _minimal_score(
+                track={"tuning": "dadgad", "capo": 2, "capo_impacts_notation": False},
+                key={"accidentals": 2, "mode": "Major"},
+                time_signature="4/4",
+            )
+            sp = tdir / "score.json"
+            sp.write_text(json.dumps(sc), encoding="utf-8")
+
+            an_ok = tdir / "analysis_ok.json"
+            an_ok.write_text(
+                json.dumps({"tuning": "dadgad", "capo": 2, "capo_impacts_notation": False, "time_signature": "4/4"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(gp_main(["validate", str(sp), "--analysis", str(an_ok)]), 0)
+
+            an_bad = tdir / "analysis_bad.json"
+            an_bad.write_text(json.dumps({"capo": 4}), encoding="utf-8")
+            self.assertEqual(gp_main(["validate", str(sp), "--analysis", str(an_bad)]), 1)
+
+            # Missing analysis file -> exit 2
+            self.assertEqual(gp_main(["validate", str(sp), "--analysis", str(tdir / "missing.json")]), 2)
+
+    def test_grid_shorthand_patch_allow_bars(self) -> None:
+        from src.gp_builder.grid_shorthand import main as gs_main
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            base = _minimal_score(
+                bars=[
+                    {
+                        "number": 1,
+                        "voices": {
+                            "0": [
+                                {
+                                    "duration": "whole",
+                                    "chord": "D",
+                                    "notes": [{"string": 1, "fret": 2, "left_finger": 2}],
+                                }
+                            ]
+                        },
+                    },
+                    {
+                        "number": 2,
+                        "time_signature": "3/4",
+                        "voices": {
+                            "0": [
+                                {"duration": "quarter", "notes": [{"string": 1, "fret": 2}]},
+                                {"duration": "half", "notes": [{"string": 1, "fret": 4}]},
+                            ]
+                        },
+                    },
+                    {
+                        "number": 3,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "dots": 1, "notes": [{"string": 1, "fret": 5}]},
+                            ]
+                        },
+                    },
+                ]
+            )
+            base_p = tdir / "base.json"
+            base_p.write_text(json.dumps(base), encoding="utf-8")
+
+            # Patch bar 2 (inheriting 3/4) + add cross-bar tie on bar 1 boundary beat while preserving chord & left_finger
+            patch_txt = tdir / "patch.grid.txt"
+            patch_txt.write_text(
+                "bar 1\n  v0: 1(1:2~)\nbar 2\n  v0: 1/4(~1:2) 1/2(1:7)\n",
+                encoding="utf-8",
+            )
+            out_p = tdir / "patched.json"
+            rc = gs_main(["patch", str(base_p), str(patch_txt), "--allow-bars", "2", "-o", str(out_p)])
+            self.assertEqual(rc, 0)
+            patched = json.loads(out_p.read_text(encoding="utf-8"))
+            self.assertEqual(patched["bars"][0]["voices"]["0"][0].get("chord"), "D")
+            self.assertEqual(patched["bars"][0]["voices"]["0"][0]["notes"][0].get("left_finger"), 2)
+            self.assertTrue(patched["bars"][0]["voices"]["0"][0]["notes"][0].get("tie_start"))
+            self.assertEqual(patched["bars"][1]["voices"]["0"][1]["notes"][0]["fret"], 7)
+
+            # Attempting to modify locked bar 3 must fail with exit code 1 and not write output
+            bad_patch = tdir / "bad_patch.grid.txt"
+            bad_patch.write_text("bar 3\n  v0: 1/2(1:9) 1/4(1:5)\n", encoding="utf-8")
+            bad_out = tdir / "bad_out.json"
+            rc_bad = gs_main(["patch", str(base_p), str(bad_patch), "--allow-bars", "2", "-o", str(bad_out)])
+            self.assertEqual(rc_bad, 1)
+            self.assertFalse(bad_out.exists())
+
+    def test_gp_builder_stdlib_only_ast(self) -> None:
+        import ast
+        import sys
+
+        gp_dir = pathlib.Path(__file__).resolve().parent.parent / "src" / "gp_builder"
+        stdlib = set(sys.stdlib_module_names)
+        for py_file in sorted(gp_dir.glob("*.py")):
+            tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        top = alias.name.split(".")[0]
+                        self.assertIn(top, stdlib | {"src"}, f"{py_file.name} imports non-stdlib {alias.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    if node.level > 0:
+                        continue
+                    mod = node.module or ""
+                    top = mod.split(".")[0]
+                    if top == "src":
+                        self.assertTrue(mod.startswith("src.gp_builder"), f"{py_file.name} imports outside gp_builder: {mod}")
+                    else:
+                        self.assertIn(top, stdlib, f"{py_file.name} imports non-stdlib {mod}")
 
 
 if __name__ == "__main__":
