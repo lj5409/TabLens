@@ -26,7 +26,8 @@ from .music_theory import (
     resolve_tuning,
     transpose_key_signature,
 )
-from .validator import ValidationError, _extract_voices, _normalize_slides, validate_score
+from .score_analysis import extract_voices
+from .validator import ValidationError, _normalize_slides, validate_score
 
 TEMPLATE_DIR = pathlib.Path(__file__).resolve().parent / "template"
 
@@ -527,7 +528,7 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
     auto_hopo_dest: set[tuple[int, int, int, int]] = set()
     voice_beat_coords: dict[int, list[tuple[int, int, dict[str, Any]]]] = {}
     for b_idx, bar in enumerate(bars_input):
-        vmap = _extract_voices(bar)
+        vmap = extract_voices(bar)
         for v_idx, blist in vmap.items():
             if not blist:
                 continue
@@ -678,7 +679,7 @@ def compile_gpif(score: dict[str, Any], validate: bool = True) -> str:
         masterbars_xml.append("\n".join(mb_lines))
 
         # Voices for this bar
-        voices_map = _extract_voices(bar)
+        voices_map = extract_voices(bar)
         active_voice_indices = [vi for vi, blist in voices_map.items() if blist]
         is_multivoice_bar = len(active_voice_indices) > 1
         bar_voice_ids: list[int] = [-1, -1, -1, -1]
