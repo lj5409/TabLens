@@ -9,8 +9,8 @@ Zero-dependency (Python 3.14 stdlib only) pre-compilation validator, chunk assem
 Run from the project root (`<TabLens root>`):
 
 ```powershell
-# Validate a score JSON (rhythm math, tuning/frets, ties, H/P, repeats, D.S./Coda)
-python -m src.gp_builder validate tests/smoke_fingerstyle.json
+# Validate a score JSON (optional --analysis checks metadata parity with analysis.json)
+python -m src.gp_builder validate tests/smoke_fingerstyle.json [--analysis analysis.json]
 
 # Validate a partial transcription chunk (non-1 starting bar.number, cross-chunk D.S./Coda)
 python -m src.gp_builder validate work/track/chunk2.json --chunk-mode
@@ -31,7 +31,7 @@ See [`./schema.json`](./schema.json) for the full formal schema, [`./GP8_SCHEMA.
 
 - **String numbering (`note.string`)**: Standard guitarist numbering **`1..6`**, where **`1` = highest-pitch / thinnest string** (top TAB line) and **`6` = lowest-pitch / thickest string** (bottom TAB line). Automatically mapped to GP8's inverted 0-based GPIF string index (`num_strings - guitar_string`).
 - **Tuning (`track.tuning`)**: Preset name (`"standard"`, `"drop_d"`, `"dadgad"`, `"open_d"`, `"open_d6"`, `"open_g"`, `"open_c"`, `"dadgbd"`, `"cgdaad"`, `"half_step_down"`, `"full_step_down"`, `"cgdgbd"`, `"eb_ab_c_g_bb_c"`, `"d_g_d_g_a_d"`, `"dgdgad"`) or 4..8-element array ordered **lowest to highest string (6 → 1)**, e.g. `["D2", "A2", "D3", "G3", "A3", "D4"]` or MIDI integers `[38, 45, 50, 55, 57, 62]`.
-- **Capo (`track.capo`)**: Fret number (`0..15`). All TAB frets (`note.fret`) are **capo-relative** (`0` = open at the capo). By default (`capo_impacts_notation: true`), Standard Notation displays **sounding pitches** (`tuning + capo + fret`). Set `track.capo_impacts_notation: false` to emit `<Transpose><Chromatic>+capo</Chromatic>` and concert-transpose MasterBar accidentals while Standard Notation uses capo-relative written pitches.
+- **Capo (`track.capo`)**: Fret number (`0..15`). All TAB frets (`note.fret`) are **capo-relative** (`0` = open at the capo). Whenever `capo > 0`, `track.capo_impacts_notation` **must be explicitly declared** (`true` for sounding-pitch staff notation, `false` for capo-relative written staff notation) (`tuning + capo + fret`). Set `track.capo_impacts_notation: false` to emit `<Transpose><Chromatic>+capo</Chromatic>` and concert-transpose MasterBar accidentals while Standard Notation uses capo-relative written pitches.
 - **Swing / Shuffle (`triplet_feel`)**: Set on top-level score and/or individual bars (`"None"`, `"Triplet8th"`, `"Triplet16th"`, `"Dotted8th"`, `"Dotted16th"`, `"Scottish8th"`, `"Scottish16th"`, plus aliases such as `"swing"`, `"swing_8th"`, `"8th"`, `"shuffle"`). Persists across subsequent bars until explicitly changed.
 - **Pitch override (`note.pitch_override`)**: Optional written treble-staff pitch string (e.g., `"C6"`, `"B5"`, `"D6"`) or treble-staff MIDI integer (`12..127`) for extended techniques like behind-the-fret picking. Uses **written treble-staff octave** (subtracting 12 semitones for guitar octave), preserving `<Fret>` and `<String>` verbatim on TAB.
 - **Multi-voice polyphony (`bar.voices`)**: Up to 4 voices (`"0"`..`"3"`). In multi-voice bars, Voice `0` automatically gets upward stems and Voices `1..3` get downward stems unless overridden via `beat.stem`.
@@ -41,6 +41,8 @@ See [`./schema.json`](./schema.json) for the full formal schema, [`./GP8_SCHEMA.
 
 - `__init__.py` — Package re-exports for compiler, validator, and music theory primitives.
 - `__main__.py` — CLI entry point (`python -m src.gp_builder validate|build`).
+- `score_analysis.py` — Pure-stdlib canonical score analysis (`extract_voices`, `iter_bar_voice_events`, `compute_voice_duration_sums`, `extract_bar_attack_and_rest_profile`, `find_cross_voice_unisons`, `compute_bar_canonical_hash`, `check_analysis_score_parity`).
+- `grid_shorthand.py` — 1-line-per-voice DSL (`check`, `convert`, `from-json`, `patch --allow-bars`, `--chunk-mode`).
 - `music_theory.py` — Tunings, MIDI/GPIF pitch math, string mapping, rational rhythm durations, harmonic overtones, beaming groups, key transposition.
 - `validator.py` — Pre-compilation validator with pinpoint `(bar, voice, beat)` error and warning reporting.
 - `compiler.py` — Native GP8 GPIF XML generator & `.gp` ZIP packager.
@@ -94,4 +96,3 @@ See [`./schema.json`](./schema.json) for the full formal schema, [`./GP8_SCHEMA.
 ## Verification
 
 - Run: `python -m unittest discover -s tests -v`
-

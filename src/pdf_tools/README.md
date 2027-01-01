@@ -9,8 +9,13 @@ PDF inspection, page rasterization, grand-staff system slicing, deterministic CV
 - `__init__.py` — Package docstring only (exports no symbols).
 - `inspect_pdf.py` — Inspects PDF dimensions, embedded image DPIs, text/vector counts, TOC, and recommends render DPI.
 - `render_pages.py` — Rasterizes selected PDF pages to lossless PNGs at native or explicit DPI.
-- `slice_systems.py` — Detects skew, 5-line treble + 6-line TAB staff bands, pairs grand staves, and slices per-system PNG crops with a JSON manifest.
-- `tab_string_guard.py` — Fits linear 6-line TAB geometry and barlines, renders color-coded 1–6 string guided PNGs, and performs deterministic per-measure, per-string ink-occupancy audits (`HIGH` / `MEDIUM` / `OK` and shift candidates) at track or album scope.
+- `cv_primitives.py` — Shared binary ink, 1D run-length, skew estimation, and 2D connected-component primitives.
+- `staff_geometry.py` — `BarlineSpan`, `MeasureSpan`, `TabGeometry`, vector/raster `detect_tab_geometry()`, and bar-badge/offset helpers.
+- `guide_renderer.py` — Pure visual renderer (`render_guided_system`, `render_guided_bar`, `generate_guided_dir`, `generate_bars_guided_dir`, `compose_review_strips`) with zero CV-auditor imports or blob-count leakage.
+- `score_auditor.py` — Independent blind CV & parity auditor (`detect_measure_string_blobs`, optical DP onset/rest/vertical-voice alignment via `inspect.json["bounds"]`, tightened visual exemptions, `check_alphatab_inspect_parity`, human-only `audit_waivers.json` + `stale_waivers`, `audit_track`, `audit_album`).
+- `slice_systems.py` — Detects skew, 5-line treble + 6-line TAB staff bands (including 1-system grand staves), pairs grand staves, and slices per-system PNG crops with `systems_manifest.json` (`schema_version: "1.0"`).
+- `tab_string_guard.py` — Backward-compatible CLI facade (`guide`, `bars-guide`, `review-strips`, `audit`, `audit-album`, and single-command `gate` with exit codes `0`/`2`/`1`).
+- `audit_feedback.py` — Generates `repair_feedback.md` hoisting global blockers (`BARLINE_COUNT_MISMATCH`, `ANALYSIS_SCORE_MISMATCH`, `ALPHATAB_INSPECT_MISMATCH`), auto-exposing `ONSET_SHIFT_LOW` on rest/multi-voice bars, and linking `review_strips/bar_NNN_compare.png`.
 - `rebuild_book_pdf.py` — Replaces scanned score pages with repacked vector GP8 PDF pages and hybrid score+photo pages while preserving page count, metadata, and bookmarks.
 
 ## Interface

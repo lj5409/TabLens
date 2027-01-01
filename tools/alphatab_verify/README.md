@@ -2,7 +2,7 @@
 
 ## Overview
 
-Headless Node.js ESM round-trip verifier and score-to-SVG/PNG renderer for compiled Guitar Pro (`.gp`) files. Parses `.gp` binaries using `@coderline/alphatab`, extracts a structured JSON inspection report (`inspect.json`), writes a standalone full-score SVG (`score.svg`), and slices/rasterizes per-system PNG images (`sys_XXX.png`) via `@resvg/resvg-js` for visual diffing against guided source crops.
+Headless Node.js ESM round-trip verifier and score-to-SVG/PNG renderer for compiled Guitar Pro (`.gp`) files. Parses `.gp` binaries using `@coderline/alphatab`, extracts a structured JSON inspection report (`inspect.json` including `isAnacrusis` and `bounds` from `renderer.boundsLookup`), writes a standalone full-score SVG (`score.svg`), and slices/rasterizes per-system PNG images (`sys_XXX.png`) via `@resvg/resvg-js` for visual diffing against guided source crops.
 
 ## Interface
 
@@ -12,7 +12,7 @@ Headless Node.js ESM round-trip verifier and score-to-SVG/PNG renderer for compi
   - Dependencies `[package.json:dependencies]`: `@coderline/alphatab`, `@resvg/resvg-js`.
 - **CLI Entrypoint (`[verify_render.mjs:main]`, `[verify_render.mjs:parseArgs]`, `[verify_render.mjs:printUsage]`)**:
   - Executable ESM CLI (`node verify_render.mjs <input.gp> --out-dir <dir>`), no module exports.
-  - Options: positional `<input.gp>` or `--input`/`-i <path>` (required), `--out-dir`/`-o <dir>` (required), `--bars <start-end|bar>`, `--width <px>` (default `1400`), `--scale <float>` (default `1.2`), `--bars-per-row <n>`, `--systems-layout <auto|model>`, `--track <index|all>` (default `"0"`), `-h`/`--help`.
+  - Options: positional `<input.gp>` or `--input`/`-i <path>` (required), `--out-dir`/`-o <dir>` (required), `--bars <1,3-5,12> (discrete list/ranges), --bar-crops (per-bar bar_NNN.png), --no-full-svg (skip score.svg & sys_*.png)`, `--width <px>` (default `1400`), `--scale <float>` (default `1.2`), `--bars-per-row <n>`, `--systems-layout <auto|model>`, `--track <index|all>` (default `"0"`), `-h`/`--help`.
 - **Inspection & SVG/PNG Pipeline Helpers (`verify_render.mjs`)**:
   - `[verify_render.mjs:buildInspectReport]`, `[verify_render.mjs:extractBeat]`, `[verify_render.mjs:extractNote]`
   - `[verify_render.mjs:midiToNoteName]`, `[verify_render.mjs:enumName]`, `[verify_render.mjs:keySignatureName]`, `[verify_render.mjs:decodeAlternateEndings]`
