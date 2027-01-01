@@ -12,7 +12,7 @@ Usage
     python tools/tablens_setup.py show
     python tools/tablens_setup.py set <key> <value>
     python tools/tablens_setup.py bootstrap-template --from <seed.gp>
-    python tools/tablens_setup.py doctor
+    python tools/tablens_setup.py doctor [--strict]
 
 The configuration is a small JSON file that stores *your* machine-specific
 values (toolchain location, workspace, tabber credit, Guitar Pro 8 path...).
@@ -27,7 +27,6 @@ import os
 import pathlib
 import platform
 import shutil
-import subprocess
 import sys
 import zipfile
 
@@ -190,61 +189,80 @@ def cmd_bootstrap_template(args: argparse.Namespace) -> int:
 def cmd_doctor(args: argparse.Namespace) -> int:
     path = config_path(args.config)
     cfg = load_config(path)
-    ok = True
+    strict = bool(getattr(args, "strict", False))
+    required_ok = True
+    optional_ok = True
 
     print("TabLens doctor")
     print(f"  python        : {sys.version.split()[0]}  ({platform.system()} {platform.machine()})")
     if sys.version_info < (3, 12):
-        print("  [!] Python 3.12+ recommended")
-        ok = False
+        print("  [!!] Python 3.12+ is required")
+        required_ok = False
+    else:
+        print("  [ok] Python >= 3.12")
 
-    for mod in ("PIL", "numpy", "fitz"):
+    for mod in ("PIL", "numpy"):
         try:
             __import__(mod)
-            print(f"  [ok] python package {mod}")
+            print(f"  [ok] python package {mod} (required)")
         except Exception:
-            print(f"  [--] python package {mod} not installed"
-                  f"  (pip install pillow numpy pymupdf)")
-            if mod == "fitz":
-                print("       (PyMuPDF is only needed for PDF input and book rebuild)")
-            ok = False
+            print(f"  [!!] python package {mod} not installed (required: pip install pillow numpy)")
+            required_ok = False
+
+    try:
+        __import__("fitz")
+        print("  [ok] python package fitz (optional)")
+    except Exception:
+        print("  [--] python package fitz (PyMuPDF) not installed (optional: only needed for PDF input and book rebuild)")
+        optional_ok = False
 
     node = shutil.which("node")
     if node:
-        print(f"  [ok] node {node}")
+        print(f"  [ok] node {node} (required)")
         nm = REPO_ROOT / "tools" / "alphatab_verify" / "node_modules"
         if nm.is_dir():
-            print("  [ok] alphaTab / resvg node modules installed")
+            print("  [ok] alphaTab / resvg node modules installed (required)")
         else:
-            print("  [--] node modules missing: run 'npm install' in tools/alphatab_verify")
-            ok = False
+            print("  [!!] node modules missing (required: run 'npm ci' in tools/alphatab_verify)")
+            required_ok = False
     else:
-        print("  [--] node not found (needed for the headless .gp verifier/renderer)")
-        ok = False
-
-    gp8 = str(cfg.get("gp8_exe") or "") or detect_gp8()
-    if gp8 and pathlib.Path(gp8).exists():
-        print(f"  [ok] Guitar Pro 8: {gp8}")
-    else:
-        print("  [--] Guitar Pro 8 not found - Stage 5 ground-truth verification needs it")
-        print("       (set gp8_exe in the config, or install Guitar Pro 8)")
+        print("  [!!] node not found (required for the headless .gp verifier/renderer)")
+        required_ok = False
 
     template = REPO_ROOT / "src" / "gp_builder" / "template"
     if template.is_dir():
-        print("  [ok] Guitar Pro 8 template bootstrapped")
+        print("  [ok] Guitar Pro 8 template bootstrapped (required)")
     else:
-        print("  [--] template missing: run 'bootstrap-template --from <seed.gp>'")
-        ok = False
+        print("  [!!] template missing (required: run 'bootstrap-template --from <seed.gp>')")
+        required_ok = False
 
-    print(f"  config        : {path} ({'exists' if path.is_file() else 'not created yet - run init'})")
-    if not path.is_file():
-        ok = False
+    gp8 = str(cfg.get("gp8_exe") or "") or detect_gp8()
+    if gp8 and pathlib.Path(gp8).exists():
+        print(f"  [ok] Guitar Pro 8: {gp8} (optional)")
+    else:
+        print("  [--] Guitar Pro 8 not found (optional for headless runs; Stage 5 ground-truth verification needs it)")
+        optional_ok = False
 
-    print("\nResult:", "all checks passed" if ok else "some optional steps are missing (see [--])")
+    if path.is_file():
+        print(f"  [ok] config: {path} (optional)")
+    else:
+        print(f"  [--] config: {path} (optional: not created yet - run init)")
+        optional_ok = False
+
+    if not required_ok:
+        print("\nResult: FAILED — required dependencies are missing (see [!!])")
+        return 1
+    if not optional_ok:
+        if strict:
+            print("\nResult: FAILED (--strict) — optional checks are missing (see [--])")
+            return 1
+        print("\nResult: OK — all required checks passed; some optional checks are missing (see [--])")
+        return 0
+    print("\nResult: OK — all required and optional checks passed")
     return 0
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="TabLens setup helper")
     parser.add_argument("--config", default=None, help="Config file path (default: ./tablens.config.json or ~/.tablens/config.json)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -268,9 +286,10 @@ def main() -> int:
     p_boot.set_defaults(func=cmd_bootstrap_template)
 
     p_doc = sub.add_parser("doctor", help="Check the local environment")
+    p_doc.add_argument("--strict", action="store_true", help="Also fail (exit 1) if optional checks are missing")
     p_doc.set_defaults(func=cmd_doctor)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     return int(args.func(args))
 
 
