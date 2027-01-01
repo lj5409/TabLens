@@ -210,6 +210,7 @@ class TestTabStringGuardUpgrades(unittest.TestCase):
                 "bars": [
                     {
                         "number": 1,
+                        "anacrusis": True,
                         "voices": {
                             "0": [
                                 {"duration": "half", "notes": [{"string": 1, "fret": 5}]},
@@ -265,7 +266,10 @@ class TestTabStringGuardUpgrades(unittest.TestCase):
             self.assertTrue((bars_out / "bar_001.png").is_file())
             self.assertTrue((bars_out / "bar_002.png").is_file())
             self.assertEqual(bman["bars"][0]["display_label"], "m.0 (#1)")
-            self.assertEqual(bman["bars"][1]["blob_counts_by_string"]["3"], 1)
+            for b_entry in bman["bars"]:
+                self.assertNotIn("blob_counts_by_string", b_entry)
+                self.assertNotIn("onset_column_count", b_entry)
+                self.assertNotIn("onset_columns_x_norm", b_entry)
 
     def test_strum_arrow_preserves_adjacent_stacked_zeros_and_cleans_s6_arrowhead(self) -> None:
         """Tightly stacked 0-0-0-0-0-0 right next to a downward brush arrow must preserve all 6 zeros
@@ -656,6 +660,527 @@ class TestAuditFeedback(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(mp2.read_text(encoding="utf-8"), md)
 
+
+
+class TestDualTrackPhase1Upgrades(unittest.TestCase):
+    def test_guide_renderer_zero_cv_leakage_ast(self) -> None:
+        import ast
+
+        gr_path = pathlib.Path(__file__).resolve().parent.parent / "src" / "pdf_tools" / "guide_renderer.py"
+        tree = ast.parse(gr_path.read_text(encoding="utf-8"), filename=str(gr_path))
+        forbidden = {"score_auditor", "detect_measure_string_blobs", "_cluster_onset_columns"}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    for bad in forbidden:
+                        self.assertNotIn(bad, alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                for bad in forbidden:
+                    self.assertNotIn(bad, mod)
+                for alias in node.names:
+                    self.assertNotIn(alias.name, forbidden)
+
+    def test_tab_string_guard_nine_symbol_facade(self) -> None:
+        import src.pdf_tools.tab_string_guard as tsg
+
+        expected_symbols = [
+            "_extract_bar_json_strings",
+            "_format_bar_badge",
+            "_resolve_display_bar_offset",
+            "audit_track",
+            "detect_measure_string_blobs",
+            "detect_tab_geometry",
+            "generate_bars_guided_dir",
+            "render_guided_system",
+            "render_guided_bar",
+        ]
+        for sym in expected_symbols:
+            self.assertTrue(hasattr(tsg, sym), f"Missing backward-compat symbol: {sym}")
+
+    def test_single_system_grand_staff_vector_threshold(self) -> None:
+        # 2 staves on a page (1 grand-staff system = 1 treble + 1 TAB) must pair cleanly
+        treble = StaffBand(
+            y_top=100, y_bot=164, x_left=100, x_right=1800,
+            line_ys=[100, 116, 132, 148, 164], line_count=5, avg_spacing=16.0,
+        )
+        tab = StaffBand(
+            y_top=260, y_bot=410, x_left=100, x_right=1800,
+            line_ys=[260, 290, 320, 350, 380, 410], line_count=6, avg_spacing=30.0,
+        )
+        pairs = pair_grand_staves([treble, tab], page_height=2400)
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(pairs[0][0].line_count, 5)
+        self.assertIsNotNone(pairs[0][1])
+
+    def test_inspect_bounds_dp_onset_rest_gaps_and_vertical_voice_misalignment(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            sys_dir = tdir / "systems"
+            sys_dir.mkdir()
+            sys_png = sys_dir / "sys_001_p01_s1.png"
+
+            # Synthetic 1-bar grand staff where notes sit heavily shifted right (simulating missing leading rest)
+            # AND string 1 & string 6 are horizontally separated instead of stacked vertically!
+            w, h = 1000, 420
+            img = Image.new("L", (w, h), 255)
+            draw = ImageDraw.Draw(img)
+            x_left, x_right = 100, 900  # width = 800
+            treble_ys = [80 + i * 16 for i in range(5)]
+            tab_ys = [220 + i * 30 for i in range(6)]
+            for y in treble_ys + tab_ys:
+                draw.line([(x_left, y), (x_right, y)], fill=20, width=2)
+            for bx in (x_left, x_right):
+                draw.line([(bx, treble_ys[0]), (bx, tab_ys[-1])], fill=10, width=3)
+
+            font: ImageFont.FreeTypeFont | ImageFont.ImageFont = ImageFont.load_default()
+            for fp in ("C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
+                if pathlib.Path(fp).exists():
+                    font = ImageFont.truetype(fp, size=24)
+                    break
+
+            def draw_d(cx: int, s1: int, txt: str) -> None:
+                cy = tab_ys[s1 - 1]
+                bb = draw.textbbox((cx, cy), txt, font=font, anchor="mm")
+                draw.rectangle([bb[0] - 2, bb[1] - 1, bb[2] + 2, bb[3] + 1], fill=255)
+                draw.text((cx, cy), txt, fill=0, font=font, anchor="mm")
+
+            # First attack at x=420 (x_norm = (420-100)/800 = 0.40) -> far right of expected 0.12 -> LEADING_REST_GAP!
+            # Expected col has strings {1, 3, 6} but CV only sees {1} at x=420 (Jaccard 1/3 = 0.33 < 0.50) -> VERTICAL_VOICE_MISALIGNMENT
+            draw_d(420, 1, "5")
+            draw_d(660, 3, "2")
+            draw_d(660, 6, "0")
+            img.save(str(sys_png))
+
+            score = {
+                "meta": {"title": "Bounds DP Test"},
+                "track": {"tuning": "standard"},
+                "time_signature": "4/4",
+                "tempo": 90,
+                "bars": [
+                    {
+                        "number": 1,
+                        "voices": {
+                            "0": [{"duration": "whole", "notes": [{"string": 1, "fret": 5}, {"string": 3, "fret": 2}]}],
+                            "1": [{"duration": "whole", "notes": [{"string": 6, "fret": 0}]}],
+                        },
+                    }
+                ],
+            }
+            sp = tdir / "score.json"
+            ap = tdir / "analysis.json"
+            ip = tdir / "inspect.json"
+            sp.write_text(json.dumps(score), encoding="utf-8")
+            ap.write_text(
+                json.dumps(
+                    {
+                        "musical_setup": {"time_signature": "4/4", "tuning": "standard"},
+                        "systems_map": [
+                            {"global_sys": 1, "file": sys_png.name, "bar_start": 1, "bar_end": 1, "bar_count": 1}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            inspect_data = {
+                "barCount": 1,
+                "tuning": {"midiHighToLow": [64, 59, 55, 50, 45, 40]},
+                "capo": 0,
+                "bars": [
+                    {
+                        "number": 1,
+                        "isAnacrusis": False,
+                        "voices": {
+                            "0": [{"duration": "whole", "notes": [{"string": 1, "fret": 5}]}],
+                            "1": [{"duration": "whole", "notes": [{"string": 6, "fret": 0}]}],
+                        },
+                    }
+                ],
+                "bounds": {
+                    "1": {
+                        "bar": 1,
+                        "beats": [
+                            {"voice": 0, "onset_num": 0, "onset_den": 1, "x_norm": 0.12, "is_rest": False, "is_grace": False, "strings": [1, 3]},
+                            {"voice": 1, "onset_num": 0, "onset_den": 1, "x_norm": 0.12, "is_rest": False, "is_grace": False, "strings": [6]},
+                        ],
+                    }
+                },
+            }
+            ip.write_text(json.dumps(inspect_data), encoding="utf-8")
+
+            rep = audit_track(sys_dir, sp, ap, inspect_json_path=ip)
+            codes = {f["rule_code"] for f in rep["bars"][0].get("findings", [])}
+            self.assertIn("LEADING_REST_GAP", codes)
+            self.assertIn("ONSET_SHIFT_MEDIUM", codes)
+            self.assertIn("VERTICAL_VOICE_MISALIGNMENT", codes)
+
+    def test_alphatab_inspect_parity_with_harmonic_normalization(self) -> None:
+        from src.pdf_tools.score_auditor import check_alphatab_inspect_parity
+
+        score = {
+            "meta": {"title": "Harmonic Parity"},
+            "track": {"tuning": "standard", "capo": 2, "capo_impacts_notation": False},
+            "time_signature": "4/4",
+            "tempo": 80,
+            "bars": [
+                {
+                    "number": 1,
+                    "voices": {
+                        "0": [
+                            {
+                                "duration": "whole",
+                                "notes": [{"string": 1, "fret": 3, "harmonic": {"type": "natural", "fret": 3}}],
+                            }
+                        ]
+                    },
+                }
+            ],
+        }
+        # alphaTab exports natural harmonic fret 3 as 3.2 -> normalize_harmonic_fret must match cleanly!
+        inspect_ok = {
+            "barCount": 1,
+            "capo": 2,
+            "tuning": {"midiHighToLow": [64, 59, 55, 50, 45, 40]},
+            "bars": [
+                {
+                    "bar": 1,
+                    "voices": [
+                        {
+                            "voice": 0,
+                            "beats": [
+                                {
+                                    "isRest": False,
+                                    "notes": [{"string": 1, "fret": 3, "harmonic": {"type": "natural", "value": 3.2}}],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+        self.assertEqual(check_alphatab_inspect_parity(score, inspect_ok), [])
+
+        # Mismatched capo must emit ALPHATAB_INSPECT_MISMATCH
+        inspect_bad = dict(inspect_ok, capo=4)
+        mismatches = check_alphatab_inspect_parity(score, inspect_bad)
+        self.assertTrue(any(m["rule_code"] == "ALPHATAB_INSPECT_MISMATCH" for m in mismatches))
+
+    def test_audit_waivers_active_and_stale_hash(self) -> None:
+        from src.gp_builder.score_analysis import compute_bar_canonical_hash
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            sys_dir = tdir / "systems"
+            sys_dir.mkdir()
+            sys_png = sys_dir / "sys_001_p01_s1.png"
+            _make_synthetic_grand_staff_system(sys_png)
+
+            # Bar 1 intentionally omits string 5 so audit raises HIGH missing_json_strings=[5]
+            score = {
+                "meta": {"title": "Waiver Test"},
+                "track": {"tuning": "standard"},
+                "time_signature": "4/4",
+                "tempo": 90,
+                "bars": [
+                    {
+                        "number": 1,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "notes": [{"string": 1, "fret": 5}]},
+                                {"duration": "half", "notes": [{"string": 1, "fret": 7}]},
+                            ]
+                        },
+                    },
+                    {
+                        "number": 2,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "notes": [{"string": 1, "fret": 0}]},
+                                {"duration": "half", "notes": [{"string": 3, "fret": 5}]},
+                            ]
+                        },
+                    },
+                ],
+            }
+            sp = tdir / "score.json"
+            ap = tdir / "analysis.json"
+            wp = tdir / "audit_waivers.json"
+            sp.write_text(json.dumps(score), encoding="utf-8")
+            ap.write_text(
+                json.dumps(
+                    {
+                        "musical_setup": {"time_signature": "4/4", "tuning": "standard"},
+                        "systems_map": [
+                            {"global_sys": 1, "file": sys_png.name, "bar_start": 1, "bar_end": 2, "bar_count": 2}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # First verify it fails without waiver
+            rep_raw = audit_track(sys_dir, sp, ap)
+            self.assertGreater(rep_raw["summary"]["high_count"], 0)
+            bar1_findings = rep_raw["bars"][0]["findings"]
+            self.assertTrue(len(bar1_findings) >= 1)
+
+            # Create human waiver matching bar 1 canonical hash
+            bar1_sha = compute_bar_canonical_hash(score["bars"][0])
+            waivers = {
+                "waivers": [
+                    {
+                        "bar": 1,
+                        "rule_code": f["rule_code"],
+                        "string": f.get("string"),
+                        "score_bar_sha256": bar1_sha,
+                        "reason": "Human verified print smudge",
+                    }
+                    for f in bar1_findings
+                ]
+            }
+            wp.write_text(json.dumps(waivers), encoding="utf-8")
+            rep_waived = audit_track(sys_dir, sp, ap, waivers_path=wp)
+            self.assertEqual(rep_waived["bars"][0]["severity"], "WAIVED")
+            self.assertEqual(rep_waived["summary"]["high_count"], 0)
+            self.assertEqual(rep_waived["stale_waivers"], [])
+
+            # Mutate bar 1 -> waiver hash becomes stale and must be reported in stale_waivers!
+            score["bars"][0]["voices"]["0"][0]["notes"][0]["fret"] = 9
+            sp.write_text(json.dumps(score), encoding="utf-8")
+            rep_stale = audit_track(sys_dir, sp, ap, waivers_path=wp)
+            self.assertGreater(len(rep_stale["stale_waivers"]), 0)
+            self.assertGreater(rep_stale["summary"]["high_count"], 0)
+
+    def test_repair_feedback_hoisting_and_review_strips(self) -> None:
+        from src.pdf_tools.guide_renderer import compose_review_strips
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            guided_dir = tdir / "bars_guided"
+            rendered_dir = tdir / "render_bars"
+            strips_dir = tdir / "review_strips"
+            guided_dir.mkdir()
+            rendered_dir.mkdir()
+            strips_dir.mkdir()
+            # Plant a stale compare strip that must be cleaned up
+            stale_strip = strips_dir / "bar_099_compare.png"
+            Image.new("RGB", (100, 50), (255, 255, 255)).save(stale_strip)
+
+            Image.new("RGB", (400, 180), (245, 245, 245)).save(guided_dir / "bar_001.png")
+            Image.new("RGB", (360, 160), (255, 255, 255)).save(rendered_dir / "bar_001.png")
+
+            written = compose_review_strips(guided_dir, rendered_dir, [1], strips_dir)
+            self.assertEqual(written["count"], 1)
+            self.assertTrue((strips_dir / "bar_001_compare.png").is_file())
+            self.assertFalse(stale_strip.exists())
+
+            score = {
+                "meta": {"title": "Hoist Test"},
+                "track": {"tuning": "standard"},
+                "time_signature": "4/4",
+                "tempo": 90,
+                "bars": [
+                    {
+                        "number": 1,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "rest": True},
+                                {"duration": "half", "notes": [{"string": 1, "fret": 5}]},
+                            ]
+                        },
+                    }
+                ],
+            }
+            string_audit = {
+                "summary": {
+                    "high_count": 0,
+                    "medium_count": 0,
+                    "shift_candidate_count": 0,
+                    "barline_mismatch_systems": 1,
+                },
+                "global_findings": [
+                    {"rule_code": "BARLINE_COUNT_MISMATCH", "severity": "HIGH", "message": "sys_001 detected 3 vs 4"},
+                    {"rule_code": "ANALYSIS_SCORE_MISMATCH", "severity": "HIGH", "message": "capo expected 2 got 0"},
+                    {"rule_code": "ALPHATAB_INSPECT_MISMATCH", "severity": "HIGH", "message": "barCount 1 vs 2"},
+                ],
+                "bars": [
+                    {
+                        "bar": 1,
+                        "severity": "OK",
+                        "findings": [
+                            {
+                                "rule_code": "ONSET_SHIFT_LOW",
+                                "severity": "LOW",
+                                "string": None,
+                                "message": "col 0 delta=0.09",
+                                "waived": False,
+                            }
+                        ],
+                        "extra_json_strings": [],
+                        "missing_json_strings": [],
+                        "blob_count_mismatches": [],
+                        "shift": {"is_shift_candidate": False},
+                    }
+                ],
+            }
+            sp = tdir / "score.json"
+            ap = tdir / "string_audit.json"
+            mp = tdir / "repair_feedback.md"
+            sp.write_text(json.dumps(score), encoding="utf-8")
+            ap.write_text(json.dumps(string_audit), encoding="utf-8")
+
+            generate_audit_feedback(
+                score_json_path=sp,
+                string_audit_path=ap,
+                bars_guided_dir=guided_dir,
+                out_md_path=mp,
+                review_strips_dir=strips_dir,
+                emit_commands=False,
+            )
+            md = mp.read_text(encoding="utf-8")
+            self.assertIn("BARLINE_COUNT_MISMATCH", md)
+            self.assertIn("ANALYSIS_SCORE_MISMATCH", md)
+            self.assertIn("ALPHATAB_INSPECT_MISMATCH", md)
+            self.assertIn("CV_ONSET_LOW", md)
+            self.assertIn("bar_001_compare.png", md)
+
+    def test_tablens_setup_doctor_default_and_strict_exit_codes(self) -> None:
+        from unittest import mock
+        import tools.tablens_setup as ts
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = pathlib.Path(td)
+            # Missing node_modules & template (required) -> returns 1
+            with mock.patch.object(ts, "REPO_ROOT", fake_root), \
+                 mock.patch.object(ts.shutil, "which", return_value="/usr/bin/node"):
+                self.assertEqual(ts.main(["--config", str(fake_root / "no_cfg.json"), "doctor"]), 1)
+
+            # Create required node_modules and template dirs, leave optional config & gp8 missing
+            (fake_root / "tools" / "alphatab_verify" / "node_modules").mkdir(parents=True)
+            (fake_root / "src" / "gp_builder" / "template").mkdir(parents=True)
+            with mock.patch.object(ts, "REPO_ROOT", fake_root), \
+                 mock.patch.object(ts.sys, "version_info", (3, 12, 0)), \
+                 mock.patch.object(ts.shutil, "which", return_value="/usr/bin/node"), \
+                 mock.patch.object(ts, "detect_gp8", return_value=""):
+                self.assertEqual(ts.main(["--config", str(fake_root / "no_cfg.json"), "doctor"]), 0)
+                self.assertEqual(ts.main(["--config", str(fake_root / "no_cfg.json"), "doctor", "--strict"]), 1)
+
+    def test_gate_cli_end_to_end_exit_codes(self) -> None:
+        from unittest import mock
+        from src.pdf_tools.tab_string_guard import main as tsg_main
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            sys_dir = tdir / "systems"
+            sys_dir.mkdir()
+            sys_png = sys_dir / "sys_001_p01_s1.png"
+            _make_synthetic_grand_staff_system(sys_png)
+
+            score = {
+                "meta": {"title": "Gate Test"},
+                "track": {"tuning": "standard"},
+                "time_signature": "4/4",
+                "tempo": 90,
+                "bars": [
+                    {
+                        "number": 1,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "notes": [{"string": 1, "fret": 5}]},
+                                {"duration": "half", "notes": [{"string": 1, "fret": 7}]},
+                            ],
+                            "1": [{"duration": "whole", "notes": [{"string": 5, "fret": 3}]}],
+                        },
+                    },
+                    {
+                        "number": 2,
+                        "voices": {
+                            "0": [
+                                {"duration": "half", "notes": [{"string": 1, "fret": 0}]},
+                                {"duration": "half", "notes": [{"string": 3, "fret": 5}]},
+                            ]
+                        },
+                    },
+                ],
+            }
+            sp = tdir / "score.json"
+            ap = tdir / "analysis.json"
+            sp.write_text(json.dumps(score), encoding="utf-8")
+            ap.write_text(
+                json.dumps(
+                    {
+                        "musical_setup": {"time_signature": "4/4", "tuning": "standard"},
+                        "systems_map": [
+                            {"global_sys": 1, "file": sys_png.name, "bar_start": 1, "bar_end": 2, "bar_count": 2}
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            def fake_compile_score(sc, out_gp, **kwargs):
+                pathlib.Path(out_gp).write_bytes(b"PK\x03\x04fakegp")
+                return pathlib.Path(out_gp)
+
+            def fake_run(cmd, **kwargs):
+                out_dir_idx = cmd.index("--out-dir") + 1
+                od = pathlib.Path(cmd[out_dir_idx])
+                od.mkdir(parents=True, exist_ok=True)
+                insp_bars = []
+                for b in score["bars"]:
+                    v_list = []
+                    for vk, bts in sorted((b.get("voices") or {}).items()):
+                        v_list.append({
+                            "voice": int(vk),
+                            "beats": [{"isRest": bool(bt.get("rest")), "notes": bt.get("notes") or []} for bt in bts],
+                        })
+                    insp_bars.append({"bar": b["number"], "voices": v_list})
+                inspect_payload = {
+                    "barCount": len(insp_bars),
+                    "capo": 0,
+                    "tuning": {"midiHighToLow": [64, 59, 55, 50, 45, 40]},
+                    "bars": insp_bars,
+                    "bounds": {},
+                }
+                (od / "inspect.json").write_text(json.dumps(inspect_payload), encoding="utf-8")
+                if "--bar-crops" in cmd:
+                    Image.new("RGB", (300, 150), (255, 255, 255)).save(od / "bar_001.png")
+                res = mock.MagicMock()
+                res.returncode = 0
+                res.stdout = ""
+                res.stderr = ""
+                return res
+
+            with mock.patch("src.pdf_tools.tab_string_guard.compile_score", side_effect=fake_compile_score), \
+                 mock.patch("src.pdf_tools.tab_string_guard.subprocess.run", side_effect=fake_run):
+                rc_ok = tsg_main([
+                    "gate",
+                    "--score-json", str(sp),
+                    "--systems-dir", str(sys_dir),
+                    "--analysis", str(ap),
+                    "--work-dir", str(tdir),
+                ])
+                self.assertEqual(rc_ok, 0)
+                self.assertTrue((tdir / "string_audit.json").is_file())
+                self.assertTrue((tdir / "repair_feedback.md").is_file())
+
+                # Drop string 5 from bar 1 -> gate must exit 2 and generate review_strips/bar_001_compare.png
+                score["bars"][0]["voices"].pop("1")
+                sp.write_text(json.dumps(score), encoding="utf-8")
+                rc_fail = tsg_main([
+                    "gate",
+                    "--score-json", str(sp),
+                    "--systems-dir", str(sys_dir),
+                    "--analysis", str(ap),
+                    "--work-dir", str(tdir),
+                ])
+                self.assertEqual(rc_fail, 2)
+                self.assertTrue((tdir / "review_strips" / "bar_001_compare.png").is_file())
+
+    def test_skill_md_line_count_under_200(self) -> None:
+        skill_path = pathlib.Path(__file__).resolve().parent.parent / "SKILL.md"
+        lines = skill_path.read_text(encoding="utf-8").splitlines()
+        self.assertLessEqual(len(lines), 200, f"SKILL.md has {len(lines)} lines (must be <= 200)")
 
 if __name__ == "__main__":
     unittest.main()
