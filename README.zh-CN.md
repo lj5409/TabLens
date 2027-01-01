@@ -52,7 +52,7 @@ cd TabLens
 python -m venv .venv
 .venv/Scripts/pip install pillow numpy pymupdf       # Windows
 # .venv/bin/pip install pillow numpy pymupdf        # macOS / Linux
-npm install --prefix tools/alphatab_verify
+npm ci --prefix tools/alphatab_verify
 
 # 3. 初始化本机配置（路径、制谱署名、模型、GP8 路径均存本地，绝不硬编码）
 python tools/tablens_setup.py init
@@ -79,10 +79,10 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 
 | 阶段 | 做什么 | 关键工具 |
 |---|---|---|
-| **1. 索引与切片** | 检查 PDF/图片，切分大谱表，生成彩色 `1–6` 整行引导图与 1.5× 单小节对齐引导图 | `inspect_pdf.py`、`render_pages.py`、`slice_systems.py`、`tab_string_guard.py guide / bars-guide` |
+| **1. 索引与切片** | 检查 PDF/图片，切分大谱表，仅生成彩色 `1–6` 整行引导图（`systems_guided/`） | `inspect_pdf.py`、`render_pages.py`、`slice_systems.py`、`tab_string_guard.py guide` |
 | **2. 转录** | 视觉读取引导图（数字与五线谱音头交叉核对），用 `grid_shorthand` 或 JSON 编写 | Agent + `grid_shorthand.py` / `schema.json` |
-| **3. 逐块比对** | 校验精确时长、编译 `.gp`、回环渲染 PNG 并逐行比对直至零差异 | `src.gp_builder validate / build`、`verify_render.mjs` |
-| **4. 组装与审计** | 合并分块并校验，运行独立 CV 占用/墨团/起音审计，仅对报警小节定向修复 | `assemble.py`、`tab_string_guard.py audit`、`audit_feedback.py` |
+| **3. 分块快检** | 无头校验每分块精确有理数时长、延音、击勾弦、滑音与跨声部重音 | `grid_shorthand.py check / convert --chunk-mode` |
+| **4. 门控与局部修复** | 单命令 `gate`（合并、`--analysis` 校验、编译、Pass-1 `inspect.json`+`bounds`、独立盲审、按需生成 `review_strips/`），局部 `patch --allow-bars` 修复 | `tab_string_guard.py gate`、`grid_shorthand.py patch` |
 | **5. 真机终验** | 在 Guitar Pro 8 打开，`F4` 检验小节时长，目视复核泛音与特殊记号，干净关闭 | Guitar Pro 8（GUI） |
 | **6. 整书重建** *(可选)* | 用矢量 GP8 页替换扫描曲谱页，保留封面、目录、页数与书签 | `rebuild_book_pdf.py` |
 
@@ -126,7 +126,7 @@ python tools/tablens_setup.py bootstrap-template --from /path/to/seed.gp
 |---|---|---|
 | 操作系统 | Windows 11（x64） | 阶段 1–4 无头流程也适用于 macOS/Linux |
 | Python | ≥ 3.12（已测 **3.14**） | 编译器/校验器仅标准库；`pillow`（13）、`numpy`（2.5）、可选 `pymupdf`（2.3） |
-| Node.js | 18+ | `@coderline/alphatab` 1.9、`@resvg/resvg-js` 2.6（`npm install --prefix tools/alphatab_verify`） |
+| Node.js | 18+ | `@coderline/alphatab` 1.9、`@resvg/resvg-js` 2.6（`npm ci --prefix tools/alphatab_verify`） |
 | Guitar Pro 8 | **v8.0.0（Build 18）**，Windows | 阶段 5 终验、模板提取与矢量 PDF 导出（*仅阶段 5 需要 GUI 自动化 / Computer Use*） |
 | 视觉模型 | **Gemini Neon**（推荐）、Gemini Helium (Low)、DeepSeek 4.1 Flash、MiniMax M3.1 Flash | 阶段 1–4 与单元测试完全无头 |
 
@@ -144,7 +144,8 @@ npm --prefix tools/alphatab_verify run verify -- <input.gp> --out-dir <out-dir>
 
 ```text
 TabLens/
-├── SKILL.md                       # 可移植 Agent 技能（front-matter name: tablens）
+├── SKILL.md                       # 可移植 Agent 技能（<= 200 行；front-matter name: tablens）
+├── docs/WORKFLOW_REFERENCE.md     # 按需查阅的 GP8 细则、人工豁免规范与阶段 6 重建
 ├── README.md / README.zh-CN.md    # 中英文文档
 ├── LICENSE                        # MITNC-1.1（本项目自有代码）
 ├── THIRD_PARTY_NOTICES.md         # 第三方署名与许可
@@ -154,10 +155,14 @@ TabLens/
 │   │   ├── grid_shorthand.py      # 每声部一行速记 DSL 转换器与重音检测
 │   │   ├── GRID_SHORTHAND.md      # DSL 语法规范
 │   │   └── GP8_SCHEMA.md          # 已实测验证的 GPIF 特性与坑点
-│   └── pdf_tools/                 # PDF 检查、渲染、切片、CV 守卫、整书重建
-│       ├── slice_systems.py       # 矢量感知与扫描纠偏大谱表切片器
-│       ├── tab_string_guard.py    # guide / bars-guide 引导图与占用/墨团/起音审计
-│       └── audit_feedback.py      # 报警小节定向自修复清单生成器
+│   ├── pdf_tools/                 # PDF 检查、渲染、切片、纯视觉引导、独立盲审与门控
+│   │   ├── cv_primitives.py       # 共享二值化、游程、倾角与二维连通域原语
+│   │   ├── staff_geometry.py      # 矢量/光栅 6 线六线谱与小节线几何
+│   │   ├── guide_renderer.py      # 纯视觉 6 色引导图与上下对比条（零 CV 泄露）
+│   │   ├── score_auditor.py       # 光学 DP 独立盲审、inspect 往返核验与人工豁免
+│   │   ├── tab_string_guard.py    # 向后兼容门面与单命令 gate CLI
+│   │   └── audit_feedback.py      # 报警小节 repair_feedback.md 生成器
+│   └── eval/                      # 离线盲测评测器（eval / freeze-baseline）
 ├── tools/
 │   ├── tablens_setup.py           # init / show / set / bootstrap-template / doctor
 │   └── alphatab_verify/           # 无头 Node.js .gp 验证器与 PNG 渲染器

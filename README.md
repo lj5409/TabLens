@@ -64,7 +64,7 @@ cd TabLens
 python -m venv .venv
 .venv/Scripts/pip install pillow numpy pymupdf       # Windows
 # .venv/bin/pip install pillow numpy pymupdf        # macOS / Linux
-npm install --prefix tools/alphatab_verify
+npm ci --prefix tools/alphatab_verify
 
 # 3. Configure paths, tabber credit, model, and GP8 executable (stored locally, never hardcoded)
 python tools/tablens_setup.py init
@@ -92,10 +92,10 @@ Then ask your agent, e.g. *"Convert this guitar tab PDF into Guitar Pro 8 files.
 
 | Stage | Purpose | Key tools |
 |---|---|---|
-| **1. Index & slice** | Inspect PDF/image, slice grand staves, build `1–6` colored system guides and 1.5× single-bar alignment guides | `inspect_pdf.py`, `render_pages.py`, `slice_systems.py`, `tab_string_guard.py guide / bars-guide` |
+| **1. Index & slice** | Inspect PDF/image, slice grand staves, build `1–6` colored system guides (`systems_guided/` only) | `inspect_pdf.py`, `render_pages.py`, `slice_systems.py`, `tab_string_guard.py guide` |
 | **2. Transcribe** | Read guided crops visually (cross-checking TAB digits against staff noteheads) and author via `grid_shorthand` or JSON | Agent + `grid_shorthand.py` / `schema.json` |
-| **3. Per-chunk diff** | Validate exact rational rhythm, compile `.gp`, render PNGs, diff visually until clean | `src.gp_builder validate / build`, `verify_render.mjs` |
-| **4. Assemble & audit** | Merge chunks, validate, run independent CV occupancy/blob/onset audit, repair only flagged bars | `assemble.py`, `tab_string_guard.py audit`, `audit_feedback.py` |
+| **3. Chunk check** | Fast mechanical check of exact rational rhythm, ties, HOPOs, slides, and unisons per chunk | `grid_shorthand.py check / convert --chunk-mode` |
+| **4. Gate & patch** | Single-command `gate` (assemble, validate `--analysis`, compile, Pass-1 `inspect.json` + `bounds`, blind CV audit, on-demand `review_strips/`), localized `patch --allow-bars` | `tab_string_guard.py gate`, `grid_shorthand.py patch` |
 | **5. Ground truth** | Open in Guitar Pro 8, run `F4` bar-duration check, inspect harmonics & markings, close cleanly | Guitar Pro 8 (GUI) |
 | **6. Book rebuild** *(optional)* | Swap scanned score pages for vector GP8 pages while preserving covers, TOC, page count, and bookmarks | `rebuild_book_pdf.py` |
 
@@ -148,7 +148,7 @@ pixel-by-pixel against the source PDFs:
 |---|---|---|
 | OS | Windows 11 (x64) | macOS/Linux work for headless Stages 1–4 |
 | Python | ≥ 3.12 (**3.14** tested) | Compiler/validator are stdlib-only; `pillow` (13), `numpy` (2.5), optional `pymupdf` (2.3) |
-| Node.js | 18+ | `@coderline/alphatab` 1.9, `@resvg/resvg-js` 2.6 (`npm install --prefix tools/alphatab_verify`) |
+| Node.js | 18+ | `@coderline/alphatab` 1.9, `@resvg/resvg-js` 2.6 (`npm ci --prefix tools/alphatab_verify`) |
 | Guitar Pro 8 | **v8.0.0 (Build 18)**, Windows | Stage 5 ground truth, template seed, and vector PDF export *(GUI automation / Computer Use needed only for Stage 5)* |
 | Vision agent | **Gemini Neon** (recommended), Gemini Helium (Low), DeepSeek 4.1 Flash, MiniMax M3.1 Flash | Stages 1–4 and `unittest` are fully headless |
 
@@ -166,7 +166,8 @@ npm --prefix tools/alphatab_verify run verify -- <input.gp> --out-dir <out-dir>
 
 ```text
 TabLens/
-├── SKILL.md                       # Portable agent skill (front-matter name: tablens)
+├── SKILL.md                       # Portable agent skill (<= 200 lines; front-matter name: tablens)
+├── docs/WORKFLOW_REFERENCE.md     # On-demand GP8 quirks, human waiver spec & Stage 6 rebuild
 ├── README.md / README.zh-CN.md    # Documentation (English / Simplified Chinese)
 ├── LICENSE                        # MITNC-1.1 (project's own code)
 ├── THIRD_PARTY_NOTICES.md         # Third-party attributions & licenses
@@ -176,10 +177,14 @@ TabLens/
 │   │   ├── grid_shorthand.py      # 1-line-per-voice DSL converter & unison checker
 │   │   ├── GRID_SHORTHAND.md      # DSL reference
 │   │   └── GP8_SCHEMA.md          # Verified GPIF format notes & quirks
-│   └── pdf_tools/                 # PDF inspection, rendering, slicing, CV guard, book rebuild
-│       ├── slice_systems.py       # Vector-aware & skew-compensating grand-staff slicer
-│       ├── tab_string_guard.py    # guide / bars-guide overlays + occupancy/blob/onset audit
-│       └── audit_feedback.py      # Flagged-bar self-repair Markdown generator
+│   ├── pdf_tools/                 # PDF inspection, rendering, slicing, visual guides, blind audit, gate
+│   │   ├── cv_primitives.py       # Shared binary ink, runs, skew & 2D CC primitives
+│   │   ├── staff_geometry.py      # Vector/raster 6-line TAB & barline geometry
+│   │   ├── guide_renderer.py      # Pure-visual 6-color guides & stacked review_strips (zero CV leakage)
+│   │   ├── score_auditor.py       # Blind optical-DP CV auditor, inspect parity & human waivers
+│   │   ├── tab_string_guard.py    # Backward-compatible facade + single-command gate CLI
+│   │   └── audit_feedback.py      # Flagged-bar repair_feedback.md generator
+│   └── eval/                      # Offline blind benchmark evaluator (eval / freeze-baseline)
 ├── tools/
 │   ├── tablens_setup.py           # init / show / set / bootstrap-template / doctor
 │   └── alphatab_verify/           # Headless Node.js .gp verifier & PNG renderer

@@ -21,7 +21,15 @@ python -m src.gp_builder.grid_shorthand convert score.grid.txt -o score.json --a
 
 # Export an existing GP8 JSON to grid shorthand
 python -m src.gp_builder.grid_shorthand from-json score.json -o score.grid.txt
+
+# Localized bar patching (inherits effective time signature/state from base.json,
+# merges boundary ties on bar ± 1 in-place without losing non-DSL fields, and rejects edits to locked bars)
+python -m src.gp_builder.grid_shorthand patch base.json patch.grid.txt --allow-bars 12,18-19 -o patched.json
 ```
+
+### Chunk Mode (`--chunk-mode`) & Localized Patching (`patch --allow-bars`)
+- **`--chunk-mode`** (`convert` / `check`): Omits undeclared top-level `time_signature`, `key`, `tempo`, and `track` keys so `assemble.py` cleanly inherits them from chunk 1 without false header conflicts, while enforcing strict chunk-boundary bar guards on ties, HOPOs, and slides.
+- **`patch <base.json> <patch.grid.txt> --allow-bars <list> -o <out.json>`**: Replaces only the bars listed in `--allow-bars` while inheriting each bar's effective time signature from `<base.json>`. Adjacent bars (`bar ± 1`) may appear in `<patch.grid.txt>` strictly to update cross-bar boundary `tie_start`/`tie_end` flags in-place (preserving non-DSL fields such as chords and fingerings); any other edit to a locked bar exits with code `1` without writing output.
 
 ---
 
