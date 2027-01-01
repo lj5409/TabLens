@@ -22,6 +22,7 @@ from .music_theory import (
     parse_tuplet,
     resolve_tuning,
 )
+from .score_analysis import extract_voices
 
 VALID_DYNAMICS = {"PPP", "PP", "P", "MP", "MF", "F", "FF", "FFF"}
 VALID_HAIRPINS = {"crescendo", "decrescendo", "cresc", "dim", "diminuendo"}
@@ -123,41 +124,7 @@ def _normalize_slides(slide_val: Any) -> list[str]:
     raise ValueError(f"slide must be string or list of strings, got {type(slide_val).__name__}")
 
 
-def _extract_voices(bar: dict[str, Any]) -> dict[int, list[dict[str, Any]]]:
-    """Normalize bar voices into {voice_idx: [beat, ...]} supporting dict or list format."""
-    raw = bar.get("voices")
-    if raw is None:
-        # Shorthand single-voice bar using 'beats'
-        if "beats" in bar:
-            return {0: bar["beats"]}
-        return {}
-    if isinstance(raw, list):
-        out: dict[int, list[dict[str, Any]]] = {}
-        for idx, v in enumerate(raw):
-            if v is None:
-                continue
-            if isinstance(v, dict) and "beats" in v:
-                out[int(v.get("id", idx))] = v["beats"]
-            elif isinstance(v, list):
-                out[idx] = v
-            else:
-                raise ValueError(f"Unsupported voice entry type: {type(v).__name__}")
-        return out
-    if isinstance(raw, dict):
-        out = {}
-        for k, v in raw.items():
-            vi = int(k)
-            if v is None:
-                continue
-            if isinstance(v, dict) and "beats" in v:
-                out[vi] = v["beats"]
-            elif isinstance(v, list):
-                out[vi] = v
-            else:
-                raise ValueError(f"Unsupported voice entry type for voice {k}: {type(v).__name__}")
-        return out
-    raise ValueError(f"bar.voices must be list or dict, got {type(raw).__name__}")
-
+_extract_voices = extract_voices
 
 def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> ValidationReport:
     """Strictly validate a JSON score dict before compilation.
@@ -191,7 +158,16 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
         report.add_error("track.capo", f"Capo must be an integer 0..15, got {capo!r}")
         capo = 0
 
-    capo_impacts_notation = bool(track.get("capo_impacts_notation", True))
+    raw_cin = track.get("capo_impacts_notation")
+    if capo > 0 and (raw_cin is None or not isinstance(raw_cin, bool)):
+        report.add_error(
+            "track.capo_impacts_notation",
+            "track.capo > 0 requires an explicit boolean 'capo_impacts_notation' "
+            "(true for sounding notation, false for capo-relative notation).",
+        )
+        capo_impacts_notation = True
+    else:
+        capo_impacts_notation = bool(raw_cin) if raw_cin is not None else True
 
     fret_count = track.get("fret_count", 24)
     if not isinstance(fret_count, int) or isinstance(fret_count, bool) or not (12 <= fret_count <= 36):
@@ -617,10 +593,11 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
             else:
                 if voice_total != cur_bar_dur:
                     diff = voice_total - cur_bar_dur
+                    diff_str = f"+{diff}" if diff > 0 else str(diff)
                     report.add_error(
                         v_loc,
                         f"Rhythm mismatch for {cur_ts_str}: voice totals {voice_total} whole-notes "
-                        f"(expected {cur_bar_dur}, diff {diff:+}).",
+                        f"(expected {cur_bar_dur}, diff {diff_str}).",
                     )
 
     # 3. Check unclosed repeat
@@ -701,6 +678,8 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
     for b_num, anchor in coda_predecessor_bar.items():
         branch_predecessor_bar[b_num] = (anchor, "DaCoda")
 
+    last_bar_num = base_bar_num + len(bars) - 1
+
     for voice_idx, stream in sorted(voice_streams.items()):
         # Filter to non-grace beats for tie continuity (ties connect sounding beats)
         non_grace = [(b, bt, notes) for (b, bt, is_g, notes) in stream if not is_g]
@@ -746,8 +725,11 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
                 fret = note["fret"]
 
                 if t_end:
-                    if is_cross_chunk_coda_entry:
-                        pass  # Cross-chunk DaCoda -> Coda tie validated on full-song assembly
+                    is_chunk_start_tie = (
+                        chunk_mode and idx == 0 and b_num == base_bar_num and base_bar_num > 1
+                    )
+                    if is_cross_chunk_coda_entry or is_chunk_start_tie:
+                        pass  # Cross-chunk incoming tie validated on full-song assembly
                     elif g_str not in expected_ties:
                         if is_branch_entry and branch_anchor is not None:
                             report.add_error(
@@ -785,8 +767,10 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
             active_ties = next_active
             prev_bar_num = b_num
 
-        # Any ties still open at end of score
+        # Any ties still open at end of score (waived in chunk_mode only on chunk's last bar)
         for g_str, (prev_fret, p_bar, p_bt) in active_ties.items():
+            if chunk_mode and p_bar == last_bar_num:
+                continue
             report.add_error(
                 f"bar {p_bar}, voice {voice_idx}, beat {p_bt}, string {g_str}",
                 f"Dangling tie_start (fret {prev_fret}) at end of voice.",
@@ -802,6 +786,10 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
             next_notes = stream[idx + 1][3] if idx + 1 < len(stream) else {}
             prev_notes = stream[idx - 1][3] if idx - 1 >= 0 else {}
             is_first_beat_of_bar = idx == 0 or stream[idx - 1][0] != b_num
+            is_chunk_start_beat = (
+                chunk_mode and is_first_beat_of_bar and b_num == base_bar_num and base_bar_num > 1
+            )
+            is_chunk_end_beat = chunk_mode and idx == len(stream) - 1 and b_num == last_bar_num
 
             for g_str, note in notes_by_str.items():
                 n_loc = f"bar {b_num}, voice {voice_idx}, beat {bt_num}, string {g_str}"
@@ -811,10 +799,11 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
                 if hopo in ("origin", "both", "hammer", "pull"):
                     nxt = next_notes.get(g_str)
                     if nxt is None:
-                        report.add_error(
-                            n_loc,
-                            f"hopo='{hopo}' requires a target note on string {g_str} in the immediately following beat.",
-                        )
+                        if not is_chunk_end_beat:
+                            report.add_error(
+                                n_loc,
+                                f"hopo='{hopo}' requires a target note on string {g_str} in the immediately following beat.",
+                            )
                     else:
                         if nxt["fret"] == fret:
                             report.add_error(
@@ -832,24 +821,24 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
                                 f"hopo='pull' requires lower target fret, got {fret} -> {nxt['fret']}.",
                             )
 
-                if hopo == "destination":
+                if hopo in ("destination", "both"):
                     if is_first_beat_of_bar and b_num in branch_predecessor_bar:
                         anchor_bar, b_label = branch_predecessor_bar[b_num]
                         prv = end_of_bar_notes.get(anchor_bar, {}).get(g_str)
                         if prv is None:
                             report.add_warning(
                                 n_loc,
-                                f"hopo='destination' at start of branched bar has no preceding note on "
+                                f"hopo='{hopo}' at start of branched bar has no preceding note on "
                                 f"string {g_str} at end of {b_label} bar {anchor_bar}.",
                             )
-                    elif chunk_mode and is_first_beat_of_bar and b_num in coda_target_bars:
-                        pass  # Cross-chunk DaCoda -> Coda HOPO validated on full-song assembly
+                    elif (chunk_mode and is_first_beat_of_bar and b_num in coda_target_bars) or is_chunk_start_beat:
+                        pass  # Cross-chunk incoming HOPO validated on full-song assembly
                     else:
                         prv = prev_notes.get(g_str)
                         if prv is None:
                             report.add_warning(
                                 n_loc,
-                                f"hopo='destination' has no preceding note on string {g_str} in the previous beat.",
+                                f"hopo='{hopo}' has no preceding note on string {g_str} in the previous beat.",
                             )
 
                 # Slide continuity check for shift / legato
@@ -861,10 +850,11 @@ def validate_score(score: dict[str, Any], chunk_mode: bool = False) -> Validatio
                     if any(s in ("shift", "legato") for s in s_list):
                         nxt = next_notes.get(g_str)
                         if nxt is None:
-                            report.add_warning(
-                                n_loc,
-                                f"Slide {s_list} has no following note on string {g_str} in the next beat.",
-                            )
+                            if not is_chunk_end_beat:
+                                report.add_error(
+                                    n_loc,
+                                    f"Slide {s_list} has no following note on string {g_str} in the next beat.",
+                                )
                         elif nxt["fret"] == fret:
                             report.add_warning(
                                 n_loc,
