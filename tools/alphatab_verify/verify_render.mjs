@@ -8,7 +8,7 @@
  * Powered by @coderline/alphatab (core) + @resvg/resvg-js (with Bravura.otf)
  *
  * Usage:
- *   node verify_render.mjs <input.gp> --out-dir <dir> [--bars <start-end>] [--width 1400] [--scale 1.2] [--bars-per-row <n>] [--track <index|all>]
+ *   node verify_render.mjs <input.gp> --out-dir <dir> [--bars <spec>] [--bar-crops] [--no-full-svg] [--width 1400] [--scale 1.2] [--bars-per-row <n>] [--track <index|all>]
  */
 
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ import { Resvg } from '@resvg/resvg-js';
 const require = createRequire(import.meta.url);
 
 // ---------------------------------------------------------------------------
-// Helpers: MIDI pitch names, enum reverse lookup, CLI parsing
+// Helpers: MIDI pitch names, enum reverse lookup, rational math, CLI parsing
 // ---------------------------------------------------------------------------
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -68,13 +68,90 @@ function decodeAlternateEndings(bitmask) {
   return endings;
 }
 
+function gcd(a, b) {
+  let x = Math.abs(a);
+  let y = Math.abs(b);
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x || 1;
+}
+
+function addFrac(aNum, aDen, bNum, bDen) {
+  const num = aNum * bDen + bNum * aDen;
+  const den = aDen * bDen;
+  const g = gcd(num, den);
+  return [num / g, den / g];
+}
+
+function mulFrac(aNum, aDen, bNum, bDen) {
+  const num = aNum * bNum;
+  const den = aDen * bDen;
+  const g = gcd(num, den);
+  return [num / g, den / g];
+}
+
+function beatDurationRational(beat) {
+  const { model } = alphaTab;
+  if (beat.graceType !== model.GraceType.None) {
+    return [0, 1];
+  }
+  const durVal = Number(beat.duration);
+  let baseNum = 1;
+  let baseDen = 4;
+  if (durVal < 0) {
+    baseNum = Math.abs(durVal);
+    baseDen = 1;
+  } else if (durVal > 0) {
+    baseNum = 1;
+    baseDen = durVal;
+  }
+  const dots = Number(beat.dots || 0);
+  if (dots === 1) {
+    [baseNum, baseDen] = mulFrac(baseNum, baseDen, 3, 2);
+  } else if (dots === 2) {
+    [baseNum, baseDen] = mulFrac(baseNum, baseDen, 7, 4);
+  }
+  if (beat.hasTuplet && beat.tupletNumerator > 0 && beat.tupletDenominator > 0) {
+    [baseNum, baseDen] = mulFrac(baseNum, baseDen, beat.tupletDenominator, beat.tupletNumerator);
+  }
+  return [baseNum, baseDen];
+}
+
+function parseBarsSpec(spec) {
+  const bars = new Set();
+  const tokens = String(spec).split(',').map((t) => t.trim()).filter(Boolean);
+  if (tokens.length === 0) {
+    throw new Error(`Invalid --bars spec "${spec}". Expected e.g. 1-8, 5, or 3,7,12-14.`);
+  }
+  for (const tok of tokens) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(tok);
+    if (!m) {
+      throw new Error(`Invalid --bars token "${tok}" in "${spec}". Expected <start-end> or <bar> (1-based).`);
+    }
+    const start = Number(m[1]);
+    const end = m[2] ? Number(m[2]) : start;
+    if (start < 1 || end < start) {
+      throw new Error(`Invalid --bars range "${tok}": start must be >= 1 and end >= start.`);
+    }
+    for (let b = start; b <= end; b++) {
+      bars.add(b);
+    }
+  }
+  return Array.from(bars).sort((a, b) => a - b);
+}
+
 function printUsage() {
   console.log(`Usage:
   node verify_render.mjs <input.gp> --out-dir <dir> [options]
 
 Options:
   --out-dir <dir>         Output directory for inspect.json, score.svg, sys_XXX.png (required)
-  --bars <start-end>      1-based inclusive bar range to render (e.g. 1-8 or 5)
+  --bars <spec>           1-based bar list/ranges (e.g. 1-8, 5, or 3,7,12-14)
+  --bar-crops             Render per-bar cropped PNGs (bar_NNN.png) preserving full score layout
+  --no-full-svg           Skip writing full score.svg and sys_XXX.png
   --width <px>            Target layout width in CSS pixels (default: 1400)
   --scale <float>         Notation display scale factor (default: 1.2)
   --bars-per-row <n>      Force fixed number of bars per system (default: model layout or auto)
@@ -87,8 +164,12 @@ function parseArgs(argv) {
   const opts = {
     input: null,
     outDir: null,
+    barsSpec: null,
+    barsList: null,
     barsStart: null,
     barsEnd: null,
+    barCrops: false,
+    noFullSvg: false,
     width: 1400,
     scale: 1.2,
     barsPerRow: null,
@@ -108,14 +189,15 @@ function parseArgs(argv) {
       opts.outDir = argv[++i];
     } else if (arg === '--bars') {
       const val = argv[++i];
-      if (!val) throw new Error('--bars requires a value like 1-8 or 5');
-      const m = /^(\d+)(?:-(\d+))?$/.exec(val.trim());
-      if (!m) throw new Error(`Invalid --bars range "${val}". Expected <start-end> or <bar> (1-based).`);
-      opts.barsStart = Number(m[1]);
-      opts.barsEnd = m[2] ? Number(m[2]) : opts.barsStart;
-      if (opts.barsStart < 1 || opts.barsEnd < opts.barsStart) {
-        throw new Error(`Invalid --bars range "${val}": start must be >= 1 and end >= start.`);
-      }
+      if (!val) throw new Error('--bars requires a value like 1-8, 5, or 3,7,12-14');
+      opts.barsSpec = val.trim();
+      opts.barsList = parseBarsSpec(opts.barsSpec);
+      opts.barsStart = opts.barsList[0];
+      opts.barsEnd = opts.barsList[opts.barsList.length - 1];
+    } else if (arg === '--bar-crops') {
+      opts.barCrops = true;
+    } else if (arg === '--no-full-svg') {
+      opts.noFullSvg = true;
     } else if (arg === '--width') {
       opts.width = Number(argv[++i]);
       if (!Number.isFinite(opts.width) || opts.width < 200) {
@@ -155,7 +237,7 @@ function parseArgs(argv) {
 }
 
 // ---------------------------------------------------------------------------
-// Score Inspection -> inspect.json
+// Score Inspection & BoundsLookup Extraction -> inspect.json
 // ---------------------------------------------------------------------------
 
 function extractNote(note, stringCount) {
@@ -292,6 +374,80 @@ function extractBeat(beat, staff, stringCount, summary) {
   return out;
 }
 
+function extractBoundsLookup(renderer) {
+  const { model } = alphaTab;
+  const boundsOut = {};
+  const masterBarBoundsByNumber = new Map();
+  const lookup = renderer?.boundsLookup;
+  if (!lookup || !Array.isArray(lookup.staffSystems)) {
+    return { boundsOut, masterBarBoundsByNumber };
+  }
+
+  for (const sys of lookup.staffSystems) {
+    for (const mb of sys.bars ?? []) {
+      const barNumber = mb.index + 1;
+      masterBarBoundsByNumber.set(barNumber, mb);
+      const tabBarBounds = Array.isArray(mb.bars) && mb.bars.length > 0
+        ? mb.bars[mb.bars.length - 1]
+        : null;
+      if (!tabBarBounds) continue;
+
+      const beatBoundsList = Array.isArray(tabBarBounds.beats) ? tabBarBounds.beats : [];
+      const mbRight = mb.realBounds.x + mb.realBounds.w;
+      let contentLeft = mb.realBounds.x;
+      if (beatBoundsList.length > 0) {
+        const minBeatX = Math.min(...beatBoundsList.map((bb) => bb.realBounds.x));
+        if (Number.isFinite(minBeatX)) {
+          contentLeft = Math.max(mb.realBounds.x, minBeatX);
+        }
+      }
+      const contentWidth = Math.max(1e-6, mbRight - contentLeft);
+
+      // Group beat bounds by voice index to accumulate exact rational onsets
+      const beatsByVoice = new Map();
+      for (const bb of beatBoundsList) {
+        const beat = bb.beat;
+        if (!beat) continue;
+        const vIdx = beat.voice?.index ?? 0;
+        if (!beatsByVoice.has(vIdx)) beatsByVoice.set(vIdx, []);
+        beatsByVoice.get(vIdx).push(bb);
+      }
+
+      const extractedBeats = [];
+      for (const [vIdx, vBeats] of Array.from(beatsByVoice.entries()).sort((a, b) => a[0] - b[0])) {
+        vBeats.sort((a, b) => (a.beat?.index ?? 0) - (b.beat?.index ?? 0));
+        let curNum = 0;
+        let curDen = 1;
+        for (const bb of vBeats) {
+          const beat = bb.beat;
+          const isGrace = beat.graceType !== model.GraceType.None;
+          const isRest = Boolean(beat.isRest);
+          const rawX = Number.isFinite(bb.onNotesX) ? bb.onNotesX : bb.realBounds.x;
+          const xNorm = Math.max(0.0, Math.min(1.0, (rawX - contentLeft) / contentWidth));
+          extractedBeats.push({
+            onset_num: curNum,
+            onset_den: curDen,
+            x_norm: Number(xNorm.toFixed(5)),
+            voice: vIdx,
+            is_rest: isRest,
+            is_grace: isGrace,
+          });
+          const [dNum, dDen] = beatDurationRational(beat);
+          if (dNum > 0) {
+            [curNum, curDen] = addFrac(curNum, curDen, dNum, dDen);
+          }
+        }
+      }
+
+      boundsOut[String(barNumber)] = {
+        content_x_range: [Number(contentLeft.toFixed(2)), Number(mbRight.toFixed(2))],
+        beats: extractedBeats,
+      };
+    }
+  }
+  return { boundsOut, masterBarBoundsByNumber };
+}
+
 function buildInspectReport(score, inputFile, primaryTrackIndex, alphaTabVersion) {
   const { model } = alphaTab;
   const primaryTrack = score.tracks[primaryTrackIndex] ?? score.tracks[0];
@@ -406,6 +562,7 @@ function buildInspectReport(score, inputFile, primaryTrackIndex, alphaTabVersion
       voices,
     };
 
+    if (mb.isAnacrusis === true) barObj.isAnacrusis = true;
     if (mb.timeSignatureCommon) barObj.timeSignatureCommon = true;
     if (mb.isFreeTime) barObj.isFreeTime = true;
     if (mb.section) {
@@ -485,15 +642,10 @@ function expandCssFontShorthand(svgFragment) {
   );
 }
 
-/**
- * Resolve font-size inheritance on `.at` music glyph groups and expand CSS
- * `font:` shorthands (which resvg/usvg does not parse) into longhand CSS
- * properties so both browsers and resvg render Bravura + text fonts at exact
- * target sizes, weights, and styles.
- */
-function buildStyledSvg({ width, height, chunks, musicFontSize, embedWoff2Base64 }) {
+function buildStyledSvg({ width, height, chunks, musicFontSize, embedWoff2Base64, viewBox }) {
   const w = Math.ceil(width);
   const h = Math.ceil(height);
+  const vb = viewBox ?? `0 0 ${w} ${h}`;
 
   const fontFaceCss = embedWoff2Base64
     ? `@font-face {
@@ -527,9 +679,11 @@ ${fontFaceCss}.at-surface-svg text {
     })
     .join('\n');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}px" height="${h}px" viewBox="0 0 ${w} ${h}" class="at-surface-svg">
+  const bgX = viewBox ? Number(viewBox.split(/\s+/)[0]) : 0;
+  const bgY = viewBox ? Number(viewBox.split(/\s+/)[1]) : 0;
+  return `<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="${w}px" height="${h}px" viewBox="${vb}" class="at-surface-svg">
 ${styleBlock}
-<rect x="0" y="0" width="${w}" height="${h}" fill="#ffffff" />
+<rect x="${bgX}" y="${bgY}" width="${w}" height="${h}" fill="#ffffff" />
 ${body}
 </svg>`;
 }
@@ -634,15 +788,17 @@ async function main() {
     primaryTrackIndex = ti;
   }
 
-  // Apply bar range filter if requested
+  // Apply bar range filter when NOT in --bar-crops mode (bar-crops keeps full score layout)
   if (opts.barsStart != null) {
     if (opts.barsStart > score.masterBars.length) {
       console.error(`Error: --bars start (${opts.barsStart}) exceeds score bar count (${score.masterBars.length}).`);
       process.exit(1);
     }
-    const clampedEnd = Math.min(opts.barsEnd, score.masterBars.length);
-    settings.display.startBar = opts.barsStart;
-    settings.display.barCount = clampedEnd - opts.barsStart + 1;
+    if (!opts.barCrops) {
+      const clampedEnd = Math.min(opts.barsEnd, score.masterBars.length);
+      settings.display.startBar = opts.barsStart;
+      settings.display.barCount = clampedEnd - opts.barsStart + 1;
+    }
   }
 
   // Configure systems layout
@@ -654,7 +810,6 @@ async function main() {
   } else if (opts.systemsLayout === 'model') {
     settings.display.systemsLayoutMode = alphaTab.SystemsLayoutMode.UseModelLayout;
   } else {
-    // Default: respect model's systemsLayout when present, else automatic
     const hasModelLayout = (score.systemsLayout && score.systemsLayout.length > 0) || score.defaultSystemsLayout > 0;
     settings.display.systemsLayoutMode = hasModelLayout
       ? alphaTab.SystemsLayoutMode.UseModelLayout
@@ -718,102 +873,152 @@ async function main() {
     ? fs.readFileSync(bravuraWoff2Path).toString('base64')
     : null;
 
-  // Step 3: Write complete standalone score.svg (with embedded Bravura WOFF2 for browsers)
   const fullWidth = Math.max(renderTotalWidth, ...partials.map((p) => p.x + p.width));
   const fullHeight = Math.max(renderTotalHeight, ...partials.map((p) => p.y + p.height));
 
-  const fullSvg = buildStyledSvg({
-    width: fullWidth,
-    height: fullHeight,
-    chunks: partials.map((p) => ({ svg: p.svg, offsetX: p.x, offsetY: p.y })),
-    musicFontSize,
-    embedWoff2Base64: woff2Base64,
-  });
-
-  const scoreSvgPath = path.join(outDir, 'score.svg');
-  fs.writeFileSync(scoreSvgPath, fullSvg, 'utf8');
-
-  // Step 4: Group partials into per-system PNG images (attach header to sys_001, footer to last sys)
   const systemPartials = partials.filter((p) => p.firstMasterBarIndex >= 0);
-  const firstSysY = systemPartials.length > 0 ? Math.min(...systemPartials.map((p) => p.y)) : Infinity;
-  const headerPartials = partials.filter((p) => p.firstMasterBarIndex < 0 && p.y < firstSysY);
-  const footerPartials = partials.filter((p) => p.firstMasterBarIndex < 0 && p.y >= firstSysY);
+  const { boundsOut, masterBarBoundsByNumber } = extractBoundsLookup(renderer);
 
-  // Clean up any stale sys_*.png in outDir before writing
-  for (const existing of fs.readdirSync(outDir)) {
-    if (/^sys_\d+\.png$/.test(existing)) {
-      fs.unlinkSync(path.join(outDir, existing));
+  // Step 3 & 4: Full score SVG + per-system PNGs (skipped when --no-full-svg)
+  const renderedSystems = [];
+  let svgFileOut = null;
+  if (!opts.noFullSvg) {
+    const fullSvg = buildStyledSvg({
+      width: fullWidth,
+      height: fullHeight,
+      chunks: partials.map((p) => ({ svg: p.svg, offsetX: p.x, offsetY: p.y })),
+      musicFontSize,
+      embedWoff2Base64: woff2Base64,
+    });
+    const scoreSvgPath = path.join(outDir, 'score.svg');
+    fs.writeFileSync(scoreSvgPath, fullSvg, 'utf8');
+    svgFileOut = 'score.svg';
+
+    const firstSysY = systemPartials.length > 0 ? Math.min(...systemPartials.map((p) => p.y)) : Infinity;
+    const headerPartials = partials.filter((p) => p.firstMasterBarIndex < 0 && p.y < firstSysY);
+    const footerPartials = partials.filter((p) => p.firstMasterBarIndex < 0 && p.y >= firstSysY);
+
+    for (const existing of fs.readdirSync(outDir)) {
+      if (/^sys_\d+\.png$/.test(existing)) {
+        fs.unlinkSync(path.join(outDir, existing));
+      }
+    }
+
+    const systemGroups = systemPartials.length > 0
+      ? systemPartials.map((sys, idx) => {
+          const group = [];
+          if (idx === 0) group.push(...headerPartials);
+          group.push(sys);
+          if (idx === systemPartials.length - 1) group.push(...footerPartials);
+          return {
+            systemIndex: idx + 1,
+            firstBar: sys.firstMasterBarIndex + 1,
+            lastBar: sys.lastMasterBarIndex + 1,
+            partials: group,
+          };
+        })
+      : [{
+          systemIndex: 1,
+          firstBar: null,
+          lastBar: null,
+          partials,
+        }];
+
+    const PAD_Y = 8;
+    for (const grp of systemGroups) {
+      const minY = Math.min(...grp.partials.map((p) => p.y));
+      const maxY = Math.max(...grp.partials.map((p) => p.y + p.height));
+      const maxW = Math.max(fullWidth, ...grp.partials.map((p) => p.x + p.width));
+      const sliceH = Math.ceil(maxY - minY) + PAD_Y * 2;
+
+      const sliceSvg = buildStyledSvg({
+        width: maxW,
+        height: sliceH,
+        chunks: grp.partials.map((p) => ({
+          svg: p.svg,
+          offsetX: p.x,
+          offsetY: p.y - minY + PAD_Y,
+        })),
+        musicFontSize,
+        embedWoff2Base64: null,
+      });
+
+      const { png, width: pngW, height: pngH } = renderSvgToPng(sliceSvg, bravuraOtfPath);
+      const filename = `sys_${String(grp.systemIndex).padStart(3, '0')}.png`;
+      fs.writeFileSync(path.join(outDir, filename), png);
+
+      renderedSystems.push({
+        file: filename,
+        systemIndex: grp.systemIndex,
+        firstBar: grp.firstBar,
+        lastBar: grp.lastBar,
+        width: pngW,
+        height: pngH,
+      });
     }
   }
 
-  const renderedSystems = [];
-  const systemGroups = systemPartials.length > 0
-    ? systemPartials.map((sys, idx) => {
-        const group = [];
-        if (idx === 0) group.push(...headerPartials);
-        group.push(sys);
-        if (idx === systemPartials.length - 1) group.push(...footerPartials);
-        return {
-          systemIndex: idx + 1,
-          firstBar: sys.firstMasterBarIndex + 1,
-          lastBar: sys.lastMasterBarIndex + 1,
-          partials: group,
-        };
-      })
-    : [{
-        systemIndex: 1,
-        firstBar: null,
-        lastBar: null,
-        partials,
-      }];
+  // Step 4b: Per-bar SVG viewBox crops when --bar-crops is enabled
+  const renderedBars = [];
+  if (opts.barCrops) {
+    for (const existing of fs.readdirSync(outDir)) {
+      if (/^bar_\d+\.png$/.test(existing)) {
+        fs.unlinkSync(path.join(outDir, existing));
+      }
+    }
+    const targetBars = opts.barsList
+      ? opts.barsList.filter((b) => b >= 1 && b <= score.masterBars.length)
+      : Array.from({ length: score.masterBars.length }, (_, i) => i + 1);
 
-  const PAD_Y = 8;
+    const PAD_X = 6;
+    const PAD_Y = 6;
+    for (const barNum of targetBars) {
+      const mb = masterBarBoundsByNumber.get(barNum);
+      const sysPartial = systemPartials.find(
+        (p) => (barNum - 1) >= p.firstMasterBarIndex && (barNum - 1) <= p.lastMasterBarIndex
+      );
+      if (!mb || !sysPartial) continue;
 
-  for (const grp of systemGroups) {
-    const minY = Math.min(...grp.partials.map((p) => p.y));
-    const maxY = Math.max(...grp.partials.map((p) => p.y + p.height));
-    const maxW = Math.max(fullWidth, ...grp.partials.map((p) => p.x + p.width));
-    const sliceH = Math.ceil(maxY - minY) + PAD_Y * 2;
+      const cropX = Math.max(0, Math.floor(mb.realBounds.x) - PAD_X);
+      const cropW = Math.max(20, Math.ceil(mb.realBounds.w) + PAD_X * 2);
+      const cropY = Math.max(0, Math.floor(sysPartial.y) - PAD_Y);
+      const cropH = Math.max(20, Math.ceil(sysPartial.height) + PAD_Y * 2);
 
-    const sliceSvg = buildStyledSvg({
-      width: maxW,
-      height: sliceH,
-      chunks: grp.partials.map((p) => ({
-        svg: p.svg,
-        offsetX: p.x,
-        offsetY: p.y - minY + PAD_Y,
-      })),
-      musicFontSize,
-      embedWoff2Base64: null, // resvg loads Bravura.otf directly via fontFiles
-    });
+      const barSvg = buildStyledSvg({
+        width: cropW,
+        height: cropH,
+        viewBox: `${cropX} ${cropY} ${cropW} ${cropH}`,
+        chunks: [{ svg: sysPartial.svg, offsetX: sysPartial.x, offsetY: sysPartial.y }],
+        musicFontSize,
+        embedWoff2Base64: null,
+      });
 
-    const { png, width: pngW, height: pngH } = renderSvgToPng(sliceSvg, bravuraOtfPath);
-    const filename = `sys_${String(grp.systemIndex).padStart(3, '0')}.png`;
-    const pngPath = path.join(outDir, filename);
-    fs.writeFileSync(pngPath, png);
-
-    renderedSystems.push({
-      file: filename,
-      systemIndex: grp.systemIndex,
-      firstBar: grp.firstBar,
-      lastBar: grp.lastBar,
-      width: pngW,
-      height: pngH,
-    });
+      const { png, width: pngW, height: pngH } = renderSvgToPng(barSvg, bravuraOtfPath);
+      const filename = `bar_${String(barNum).padStart(3, '0')}.png`;
+      fs.writeFileSync(path.join(outDir, filename), png);
+      renderedBars.push({
+        bar: barNum,
+        file: filename,
+        width: pngW,
+        height: pngH,
+      });
+    }
   }
 
   // Step 5: Build & write inspect.json
   const report = buildInspectReport(score, inputPath, primaryTrackIndex, alphaTabVersion);
+  report.bounds = boundsOut;
   report.rendered = {
     width: opts.width,
     scale: opts.scale,
-    barsFilter: opts.barsStart != null ? `${opts.barsStart}-${Math.min(opts.barsEnd, score.masterBars.length)}` : 'all',
+    barsFilter: opts.barsSpec ?? 'all',
     tracks: trackIndexes,
     musicFontSize,
     totalWidth: Math.ceil(fullWidth),
     totalHeight: Math.ceil(fullHeight),
-    svgFile: 'score.svg',
+    svgFile: svgFileOut,
     systems: renderedSystems,
+    bars: renderedBars,
   };
 
   const inspectJsonPath = path.join(outDir, 'inspect.json');
@@ -826,9 +1031,14 @@ async function main() {
   console.log(`  Bars:    ${report.barCount} | Voices: ${report.summary.nonEmptyVoices} | Beats: ${report.summary.beats} | Notes: ${report.summary.notes}`);
   console.log(`  Outputs: ${outDir}`);
   console.log(`    - inspect.json`);
-  console.log(`    - score.svg (${Math.ceil(fullWidth)}x${Math.ceil(fullHeight)})`);
+  if (svgFileOut) {
+    console.log(`    - score.svg (${Math.ceil(fullWidth)}x${Math.ceil(fullHeight)})`);
+  }
   for (const s of renderedSystems) {
     console.log(`    - ${s.file} (bars ${s.firstBar}-${s.lastBar}, ${s.width}x${s.height})`);
+  }
+  for (const b of renderedBars) {
+    console.log(`    - ${b.file} (bar ${b.bar}, ${b.width}x${b.height})`);
   }
 }
 
