@@ -35,7 +35,10 @@ from .music_theory import (
     parse_time_signature,
     parse_tuplet,
 )
-from .validator import ValidationReport, _extract_voices, validate_score
+from .score_analysis import extract_voices, find_cross_voice_unisons
+from .validator import ValidationReport, validate_score
+
+_extract_voices = extract_voices
 
 # Canonical rational duration -> (gpif_duration_name, dots, tuplet)
 # Covers all standard, dotted, double-dotted, and common tuplet (3:2, 5:4, 6:4, 7:4) durations.
@@ -683,69 +686,23 @@ def _parse_tempo_spec(val: str) -> Any:
 def detect_cross_voice_unisons(score: dict[str, Any]) -> list[ShorthandIssue]:
     """Detect exact rational onset same-string collisions across different voices in every bar."""
     issues: list[ShorthandIssue] = []
-    for bar_idx, bar in enumerate(score.get("bars") or []):
-        bnum = int(bar.get("number", bar_idx + 1))
-        try:
-            voices_map = _extract_voices(bar)
-        except ValueError:
-            continue
-        if len(voices_map) <= 1:
-            continue
-
-        # Map (onset_fraction, string) -> list of (voice_idx, fret, is_tie_end)
-        events: dict[tuple[Fraction, int], list[tuple[int, int, bool]]] = {}
-        for v_idx, beats in sorted(voices_map.items()):
-            if not isinstance(beats, list):
-                continue
-            cursor = Fraction(0, 1)
-            for beat in beats:
-                if not isinstance(beat, dict):
-                    continue
-                dur_raw = beat.get("duration")
-                grace = beat.get("grace")
-                try:
-                    b_dur = (
-                        beat_duration_fraction(
-                            dur_raw,
-                            dots=int(beat.get("dots", 0)),
-                            tuplet=beat.get("tuplet"),
-                            grace=grace,
-                        )
-                        if dur_raw
-                        else Fraction(0, 1)
-                    )
-                except ValueError:
-                    b_dur = Fraction(0, 1)
-                if not beat.get("rest") and not grace:
-                    for note in beat.get("notes") or []:
-                        g_str = note.get("string")
-                        fret = note.get("fret")
-                        if isinstance(g_str, int) and isinstance(fret, int):
-                            events.setdefault((cursor, g_str), []).append(
-                                (v_idx, fret, bool(note.get("tie_end", False)))
-                            )
-                cursor += b_dur
-
-        for (onset, g_str), hits in sorted(events.items()):
-            distinct_voices = {h[0] for h in hits}
-            if len(distinct_voices) > 1:
-                desc = ", ".join(
-                    f"v{v}:fret {f}{'(tie)' if te else ''}" for v, f, te in hits
-                )
-                issues.append(
-                    ShorthandIssue(
-                        level="warning",
-                        bar=bnum,
-                        voice=None,
-                        code="CROSS_VOICE_UNISON",
-                        message=(
-                            f"String {g_str} occurs simultaneously at onset {onset} in multiple voices "
-                            f"({desc}) — remove duplicate to prevent GP8 double-pluck."
-                        ),
-                    )
-                )
+    for item in find_cross_voice_unisons(score.get("bars") or [], skip_rests=True, skip_grace=True):
+        desc = ", ".join(
+            f"v{v}:fret {f}{'(tie)' if te else ''}" for v, f, te in item["hits"]
+        )
+        issues.append(
+            ShorthandIssue(
+                level="warning",
+                bar=item["bar"],
+                voice=None,
+                code="CROSS_VOICE_UNISON",
+                message=(
+                    f"String {item['string']} occurs simultaneously at onset {item['onset']} in multiple voices "
+                    f"({desc}) — remove duplicate to prevent GP8 double-pluck."
+                ),
+            )
+        )
     return issues
-
 
 def parse_shorthand_text(
     text: str,
@@ -758,6 +715,7 @@ def parse_shorthand_text(
     meta: dict[str, Any] = {}
     track: dict[str, Any] = {"tuning": "standard", "capo": 0}
     layout: dict[str, Any] = {}
+    declared_headers: set[str] = set()
     score: dict[str, Any] = {
         "meta": meta,
         "track": track,
@@ -879,23 +837,31 @@ def parse_shorthand_text(
             elif kl == "tuning":
                 parts_t = [p.strip() for p in re.split(r"[\s,]+", v) if p.strip()]
                 track["tuning"] = parts_t if len(parts_t) >= 4 else v
+                declared_headers.add("track")
             elif kl == "tuning_label":
                 track["tuning_label"] = v
+                declared_headers.add("track")
             elif kl == "capo":
                 track["capo"] = int(v)
+                declared_headers.add("track")
             elif kl == "capo_impacts_notation":
                 track["capo_impacts_notation"] = v.lower() in ("true", "1", "yes")
+                declared_headers.add("track")
             elif kl == "fret_count":
                 track["fret_count"] = int(v)
+                declared_headers.add("track")
             elif kl == "key":
                 try:
                     score["key"] = _parse_key_spec(v)
+                    declared_headers.add("key")
                 except ValueError as exc:
                     issues.append(ShorthandIssue("error", None, None, "HEADER_ERROR", str(exc)))
             elif kl in ("ts", "time_signature"):
                 score["time_signature"] = v
+                declared_headers.add("time_signature")
             elif kl == "tempo":
                 score["tempo"] = _parse_tempo_spec(v)
+                declared_headers.add("tempo")
             elif kl == "triplet_feel":
                 score["triplet_feel"] = v
             elif kl == "default_dynamic":
@@ -1065,6 +1031,11 @@ def parse_shorthand_text(
 
         b_raw["voices"] = voices_out
         score["bars"].append(b_raw)
+
+    if chunk_mode:
+        for opt_key in ("time_signature", "key", "tempo", "track"):
+            if opt_key not in declared_headers:
+                score.pop(opt_key, None)
 
     # Automatic cross-voice same-string unison detection
     issues.extend(detect_cross_voice_unisons(score))
@@ -1344,6 +1315,213 @@ def convert_file(
     return res
 
 
+def parse_allow_bars_spec(spec: str) -> set[int]:
+    """Parse comma-separated 1-based bar numbers and ranges (e.g. '3,7,12-14')."""
+    out: set[int] = set()
+    for tok in str(spec).split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        if "-" in tok:
+            a_s, b_s = tok.split("-", 1)
+            a, b = int(a_s.strip()), int(b_s.strip())
+            if a < 1 or b < a:
+                raise ValueError(f"Invalid --allow-bars range: {tok!r}")
+            out.update(range(a, b + 1))
+        else:
+            v = int(tok)
+            if v < 1:
+                raise ValueError(f"Invalid --allow-bars bar number: {tok!r}")
+            out.add(v)
+    if not out:
+        raise ValueError("--allow-bars must specify at least one bar number.")
+    return out
+
+
+def _strip_tie_fields_from_beat(beat: dict[str, Any]) -> dict[str, Any]:
+    """Return a normalized comparison view of a beat without tie_start/tie_end or non-DSL fields."""
+    dsl_note_keys = ("string", "fret", "dead", "ghost", "tapped", "accent", "hopo", "vibrato", "slide", "harmonic")
+    notes_cmp = []
+    for n in beat.get("notes") or []:
+        if not isinstance(n, dict):
+            continue
+        entry = {k: n[k] for k in dsl_note_keys if k in n and n[k] not in (None, False)}
+        notes_cmp.append(entry)
+    notes_cmp.sort(key=lambda x: (int(x.get("string", 0)), int(x.get("fret", 0))))
+    return {
+        "duration": normalize_note_value(beat["duration"]) if beat.get("duration") else None,
+        "dots": int(beat.get("dots", 0) or 0),
+        "tuplet": parse_tuplet(beat.get("tuplet")),
+        "grace": beat.get("grace"),
+        "rest": bool(beat.get("rest", False)) or (len(notes_cmp) == 0),
+        "notes": notes_cmp,
+    }
+
+
+def _merge_boundary_ties_in_place(
+    base_bar: dict[str, Any],
+    patch_bar: dict[str, Any],
+    *,
+    allow_start_tie: bool,
+    allow_end_tie: bool,
+) -> tuple[bool, str]:
+    """Merge only boundary-beat tie_start/tie_end on an adjacent locked bar, preserving non-DSL fields."""
+    base_voices = extract_voices(base_bar)
+    patch_voices = extract_voices(patch_bar)
+    if set(base_voices.keys()) != set(patch_voices.keys()):
+        return False, f"voice set changed ({sorted(base_voices.keys())} vs {sorted(patch_voices.keys())})"
+
+    for v_idx in sorted(base_voices.keys()):
+        b_beats = base_voices[v_idx]
+        p_beats = patch_voices[v_idx]
+        if len(b_beats) != len(p_beats):
+            return False, f"voice {v_idx} beat count changed ({len(b_beats)} vs {len(p_beats)})"
+        non_grace_indices = [i for i, bt in enumerate(b_beats) if not bt.get("grace")]
+        first_ng = non_grace_indices[0] if non_grace_indices else None
+        last_ng = non_grace_indices[-1] if non_grace_indices else None
+
+        for i, (bb, pb) in enumerate(zip(b_beats, p_beats)):
+            if _strip_tie_fields_from_beat(bb) != _strip_tie_fields_from_beat(pb):
+                return False, f"voice {v_idx} beat {i + 1} non-tie fields modified on locked adjacent bar"
+
+            # Compare tie flags on non-boundary beats
+            b_by_s = {int(n["string"]): n for n in (bb.get("notes") or []) if isinstance(n, dict) and "string" in n}
+            p_by_s = {int(n["string"]): n for n in (pb.get("notes") or []) if isinstance(n, dict) and "string" in n}
+            is_start_boundary = allow_start_tie and (i == first_ng)
+            is_end_boundary = allow_end_tie and (i == last_ng)
+
+            for s, bn in b_by_s.items():
+                pn = p_by_s.get(s)
+                if pn is None:
+                    return False, f"voice {v_idx} beat {i + 1} string {s} missing"
+                b_ts, p_ts = bool(bn.get("tie_start", False)), bool(pn.get("tie_start", False))
+                b_te, p_te = bool(bn.get("tie_end", False)), bool(pn.get("tie_end", False))
+                if b_ts != p_ts:
+                    if not is_end_boundary:
+                        return False, f"voice {v_idx} beat {i + 1} tie_start modified outside trailing boundary beat"
+                    if p_ts:
+                        bn["tie_start"] = True
+                    else:
+                        bn.pop("tie_start", None)
+                if b_te != p_te:
+                    if not is_start_boundary:
+                        return False, f"voice {v_idx} beat {i + 1} tie_end modified outside leading boundary beat"
+                    if p_te:
+                        bn["tie_end"] = True
+                    else:
+                        bn.pop("tie_end", None)
+    return True, ""
+
+
+def patch_score_with_shorthand(
+    base_score: dict[str, Any],
+    patch_text: str,
+    allow_bars: set[int],
+) -> tuple[dict[str, Any] | None, list[str]]:
+    """Apply a bar-restricted grid shorthand patch onto base_score and run full validation.
+
+    Returns ``(merged_score, errors)``. On any error, ``merged_score`` is ``None``.
+    """
+    import copy
+
+    errors: list[str] = []
+    if not allow_bars:
+        return None, ["allow_bars must be non-empty."]
+
+    # 1. Split patch_text into bar blocks and reject any top-level header directives
+    blocks: list[tuple[int, str, list[str]]] = []
+    cur_bnum: int | None = None
+    cur_hdr: str = ""
+    cur_lines: list[str] = []
+    for line_no, raw_line in enumerate(patch_text.splitlines(), start=1):
+        line = _strip_inline_comment(raw_line)
+        if not line:
+            continue
+        m_bar = re.match(r"^bar\s+(\d+)\b", line, flags=re.IGNORECASE)
+        if m_bar:
+            if cur_bnum is not None:
+                blocks.append((cur_bnum, cur_hdr, cur_lines))
+            cur_bnum = int(m_bar.group(1))
+            cur_hdr = line
+            cur_lines = []
+        elif cur_bnum is None:
+            errors.append(f"Line {line_no}: top-level header or non-bar directive forbidden in patch: {line!r}")
+        else:
+            cur_lines.append(raw_line)
+    if cur_bnum is not None:
+        blocks.append((cur_bnum, cur_hdr, cur_lines))
+
+    if errors:
+        return None, errors
+    if not blocks:
+        return None, ["Patch contains no 'bar N' blocks."]
+
+    # 2. Build bar-index and effective time-signature map from base_score
+    merged = copy.deepcopy(base_score)
+    base_bars = merged.get("bars") or []
+    bar_idx_by_num: dict[int, int] = {}
+    eff_ts_by_num: dict[int, str] = {}
+    cur_ts = str(merged.get("time_signature", "4/4"))
+    for idx, b in enumerate(base_bars):
+        bnum = int(b.get("number", idx + 1))
+        if b.get("time_signature"):
+            cur_ts = str(b["time_signature"])
+        bar_idx_by_num[bnum] = idx
+        eff_ts_by_num[bnum] = cur_ts
+
+    # 3. Parse each bar block with its bar-specific effective meter from base_score
+    parsed_patch_bars: dict[int, dict[str, Any]] = {}
+    for bnum, hdr, body_lines in blocks:
+        if bnum not in bar_idx_by_num:
+            errors.append(f"Bar {bnum} is out of range for base score ({len(base_bars)} bars).")
+            continue
+        eff_ts = eff_ts_by_num[bnum]
+        single_text = f"ts: {eff_ts}\n{hdr}\n" + "\n".join(body_lines) + "\n"
+        res = parse_shorthand_text(single_text, auto_fill_rests=False, validate=False, chunk_mode=True)
+        parse_errs = [i for i in res.issues if i.level == "error"]
+        if parse_errs:
+            for pe in parse_errs:
+                errors.append(pe.format())
+            continue
+        if not res.score.get("bars"):
+            errors.append(f"Bar {bnum} failed to parse into a bar object.")
+            continue
+        pbar = res.score["bars"][0]
+        # Preserve bar-level time_signature from base if not explicitly changed in patch
+        base_b = base_bars[bar_idx_by_num[bnum]]
+        if "time_signature" in base_b and "time_signature" not in pbar:
+            pbar["time_signature"] = base_b["time_signature"]
+        parsed_patch_bars[bnum] = pbar
+
+    if errors:
+        return None, errors
+
+    # 4. Enforce allow_bars and adjacent boundary-tie-only rules
+    for bnum, pbar in parsed_patch_bars.items():
+        idx = bar_idx_by_num[bnum]
+        if bnum in allow_bars:
+            base_bars[idx] = pbar
+        elif (bnum + 1 in allow_bars) or (bnum - 1 in allow_bars):
+            ok, reason = _merge_boundary_ties_in_place(
+                base_bars[idx],
+                pbar,
+                allow_start_tie=(bnum - 1 in allow_bars),
+                allow_end_tie=(bnum + 1 in allow_bars),
+            )
+            if not ok:
+                errors.append(f"Locked adjacent bar {bnum} rejected: {reason}")
+        else:
+            errors.append(f"Bar {bnum} is not in --allow-bars ({sorted(allow_bars)}).")
+
+    if errors:
+        return None, errors
+
+    # 5. Full-song validation
+    report = validate_score(merged, chunk_mode=False)
+    if not report.ok:
+        return None, [str(e) for e in report.errors]
+    return merged, []
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m src.gp_builder.grid_shorthand",
@@ -1367,6 +1545,12 @@ def main(argv: list[str] | None = None) -> int:
     p_exp.add_argument("input", help="Path to full GP8 score .json")
     p_exp.add_argument("-o", "--output", required=True, help="Output shorthand .txt path")
     p_exp.add_argument("--no-onsets", action="store_true", help="Omit explicit onset prefixes")
+
+    p_patch = sub.add_parser("patch", help="Apply a bar-restricted grid shorthand patch to an existing score JSON.")
+    p_patch.add_argument("base", help="Path to existing base GP8 score .json")
+    p_patch.add_argument("patch_file", help="Path to patch .grid.txt file")
+    p_patch.add_argument("--allow-bars", required=True, help="Allowed 1-based bars (e.g. 3,7,12-14)")
+    p_patch.add_argument("-o", "--output", required=True, help="Output patched GP8 score .json path")
 
     args = parser.parse_args(argv)
 
@@ -1404,6 +1588,25 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(res.format_checklist())
         return 0 if res.ok else 1
+
+    if args.command == "patch":
+        try:
+            allow_bars = parse_allow_bars_spec(args.allow_bars)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+        base_score = json.loads(pathlib.Path(args.base).read_text(encoding="utf-8"))
+        patch_text = pathlib.Path(args.patch_file).read_text(encoding="utf-8")
+        merged, errs = patch_score_with_shorthand(base_score, patch_text, allow_bars)
+        if errs or merged is None:
+            for e in errs:
+                print(f"[ERROR] {e}", file=sys.stderr)
+            return 1
+        out_p = pathlib.Path(args.output)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print(f"Patched bars {sorted(allow_bars)} -> {out_p} ({len(merged['bars'])} bars)")
+        return 0
 
     return 2
 
